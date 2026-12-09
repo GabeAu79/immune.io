@@ -1,5 +1,6 @@
 // The adaptive immune chain:
 //   presenter (dendritic cell or macrophage) collects antigen
+//   -> dendritic cells in range of each other pass it along, cell to cell
 //   -> primes helper T-cells in the presenter's range
 //   -> active helper T-cells activate B cells and killer T-cells in their range.
 // Also: dendritic range buff, helper boost for macrophages, HIV damage to helper T-cells.
@@ -7,6 +8,13 @@
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
   var Adaptive = (CTD.Adaptive = {});
+
+  // How fast a cell handles antigen: slower inside a plague cloud, not at all on a plague needle.
+  function pace(t) {
+    if (t.stabbedBy && t.stabbedBy.def.needle.paralyse) return 0;
+    return t.sup ? t.sup.present : 1;
+  }
+  Adaptive.pace = pace;
 
   function isPresenter(t) { return t.type === 'dc' || t.type === 'macrophage'; }
   function isEffector(t) { return t.type === 'bcell' || t.type === 'killerT'; }
@@ -67,9 +75,37 @@
       }
       for (a in count) {
         var before = t.samples[a] || 0;
-        t.samples[a] = before + Math.min(count[a], 3) * t.s.sampleRate * dt;
+        t.samples[a] = before + Math.min(count[a], 3) * t.s.sampleRate * pace(t) * dt;
         if (before < R.sampleThreshold && t.samples[a] >= R.sampleThreshold) {
           g.events.push({ type: 'presenting', x: t.x, y: t.y, antigen: a });
+        }
+      }
+    }
+
+    // Dendritic cells pass antigen along: one that is ready to present an antigen
+    // fills up any dendritic cell inside its range that is not, so a chain of them
+    // can carry it to a helper T-cell far from where the virus was sampled.
+    // One hop per relay: `ready` is fixed before anything is handed over this tick.
+    if (dcs.length > 1) {
+      var ready = dcs.map(function (d) {
+        var r = {};
+        for (k = 0; k < A.length; k++) if (Adaptive.presents(d, A[k])) r[A[k]] = true;
+        return r;
+      });
+      for (i = 0; i < dcs.length; i++) {
+        t = dcs[i];
+        for (j = 0; j < dcs.length; j++) {
+          o = dcs[j];
+          if (i === j || CTD.dist(o.x, o.y, t.x, t.y) > o.s.range) continue;
+          t.presenters.push(o); // o can hand antigen to t
+          for (a in ready[j]) {
+            if (ready[i][a]) continue;
+            var had = t.samples[a] || 0;
+            t.samples[a] = Math.min(R.sampleThreshold, had + (dt * o.s.presentSpeed * pace(o) * R.sampleThreshold) / R.relayTime);
+            if (had < R.sampleThreshold && t.samples[a] >= R.sampleThreshold) {
+              g.events.push({ type: 'relayed', x: t.x, y: t.y, antigen: a });
+            }
+          }
         }
       }
     }
@@ -86,10 +122,10 @@
         if (h.active[a]) continue;
         var speed = 0;
         for (j = 0; j < h.presenters.length; j++) {
-          if (Adaptive.presents(h.presenters[j], a)) speed = Math.max(speed, h.presenters[j].s.presentSpeed);
+          if (Adaptive.presents(h.presenters[j], a)) speed = Math.max(speed, h.presenters[j].s.presentSpeed * pace(h.presenters[j]));
         }
         if (speed > 0) {
-          h.prime[a] = (h.prime[a] || 0) + (dt * speed * h.s.primeSpeed) / R.primeTime;
+          h.prime[a] = (h.prime[a] || 0) + (dt * speed * h.s.primeSpeed * pace(h)) / R.primeTime;
           if (h.prime[a] >= 1) {
             h.active[a] = true;
             g.stats.learned[a] = true;
@@ -129,7 +165,7 @@
           if (h.active[a] && !t.learned[a]) {
             // Progress is the best helper's speed, not the sum of all helpers.
             t.learnRate = t.learnRate || {};
-            t.learnRate[a] = Math.max(t.learnRate[a] || 0, h.s.primeSpeed);
+            t.learnRate[a] = Math.max(t.learnRate[a] || 0, h.s.primeSpeed * pace(h));
           }
         }
       }

@@ -1,4 +1,4 @@
-// Viruses and infected cells: spawning, movement, damage, death.
+// Viruses, bacteria and infected cells: spawning, movement, damage, death.
 (function () {
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
@@ -14,11 +14,18 @@
       shield: (def.shield || 0) * hpMul, maxShield: (def.shield || 0) * hpMul,
       d: d || 0, x: 0, y: 0, radius: def.radius, hpMul: hpMul,
       slowT: 0, slowMul: 1, tagT: 0,
+      incoming: 0, // damage already on its way (granules in flight, killer T locks)
       seen: {}, // which innate cells recognised it (rolled once per cell)
       shedT: def.shed ? def.shed.every : 0,
-      child: !!(opts && opts.child), // shed or burst from an infected cell
-      dead: false, wobble: g.rng() * 6.28
+      child: !!(opts && opts.child), // shed or burst from an infected cell, or a daughter bacterium
+      dead: false, wobble: g.rng() * 6.28,
+      ang: 0, // direction of travel (for drawing)
+      tunnel: null, ts: 0, // inside a Strep tunnel: which one, and how far along it
+      gen: 0, divT: 0, // E. coli: divisions so far, and seconds until the next
+      stab: null, stabT: 1, // plague: the immune cell on its needle; seconds to its next try
+      cloudT: def.cloud ? def.cloud.first : 0 // plague: seconds until its next cloud
     };
+    if (def.divide) e.divT = def.divide.every * (0.6 + 0.8 * g.rng());
     CTD.Path.posAt(g.path, e.d, e);
     g.enemies.push(e);
     if (!g.seen[type]) g.seen[type] = true;
@@ -32,9 +39,14 @@
     e.slowT = Math.max(e.slowT, time);
   };
 
-  // src = { kind: 'innate' | 'antibody' | 'cyto' | 'serum', tower }
+  // src = { kind: 'innate' | 'antibody' | 'cyto' | 'serum' | 'abx', tower }
   Enemies.damage = function (g, e, amount, src) {
     if (e.dead) return;
+    if (src.tower && src.tower.sup) amount *= src.tower.sup.damage; // inside a plague cloud
+    // TB's waxy coat blunts every innate attack (NK granules included). A macrophage
+    // switched on by a helper T-cell gets through it, and so does a trained killer T-cell.
+    if (e.def.waxy && (src.kind === 'innate' || (src.tower && src.tower.type === 'nk')) &&
+        !(src.tower && src.tower.type === 'macrophage' && src.tower.boost > 0)) amount *= e.def.waxy;
     if (src.kind === 'innate') {
       if (e.tagT > 0) {
         amount *= 2; // antibody-tagged: phagocytes grab it easily (opsonisation)
@@ -64,8 +76,8 @@
       if (t.type === 'macrophage') {
         t.samples[e.antigen] = (t.samples[e.antigen] || 0) + t.s.samplePerKill;
       }
-    } else if (src.kind === 'serum') {
-      g.stats.kills.serum = (g.stats.kills.serum || 0) + 1;
+    } else if (src.kind === 'serum' || src.kind === 'abx') {
+      g.stats.kills[src.kind] = (g.stats.kills[src.kind] || 0) + 1;
     }
     if (isCell && !clean) {
       g.stats.bursts++;
@@ -75,7 +87,7 @@
       g.stats.cleanKills++;
       g.events.push({ type: 'clean', x: e.x, y: e.y, r: e.radius, reward: reward, antigen: e.antigen });
     } else {
-      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen });
+      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind === 'bacteria' });
     }
   };
 
@@ -98,14 +110,100 @@
       if (e.tagT > 0) e.tagT -= dt;
       var speed = e.def.speed;
       if (e.slowT > 0) { e.slowT -= dt; speed *= e.slowMul; }
-      e.d += speed * dt;
+      if (e.stab) speed = 0; // anchored to the cell on its needle
       e.wobble += dt * 3;
-
-      if (e.d >= g.path.length) {
-        Enemies.leak(g, e);
-        continue;
+      if (e.tunnel) {
+        CTD.Tunnels.advance(g, e, speed * dt);
+      } else {
+        var was = e.d, ox = e.x, oy = e.y;
+        e.d += speed * dt;
+        if (e.d >= g.path.length) {
+          Enemies.leak(g, e);
+          continue;
+        }
+        if (e.kind !== 'cell') CTD.Tunnels.cross(g, e, was); // infected cells are too big for a tunnel
+        if (!e.tunnel) {
+          CTD.Path.posAt(g.path, e.d, e);
+          if (e.x !== ox || e.y !== oy) e.ang = Math.atan2(e.y - oy, e.x - ox);
+        }
       }
-      CTD.Path.posAt(g.path, e.d, e);
+
+      // E. coli divides in two.
+      var div = e.def.divide;
+      if (div && e.gen < div.gens) {
+        e.divT -= dt;
+        if (e.divT <= 0 && list.length < 500) {
+          e.gen++;
+          e.divT = div.every * (0.85 + 0.3 * g.rng());
+          var twin = Enemies.spawn(g, e.type, Math.max(0, e.d - e.radius), { hpMul: e.hpMul, child: true });
+          twin.hp = e.hp;
+          twin.gen = e.gen;
+          twin.divT = div.every * (0.85 + 0.3 * g.rng());
+          twin.slowT = e.slowT;
+          twin.slowMul = e.slowMul;
+          twin.ang = e.ang;
+          if (e.tunnel) {
+            twin.tunnel = e.tunnel;
+            twin.ts = Math.max(0, e.ts - e.radius);
+            twin.d = e.d;
+            twin.x = e.x - Math.cos(e.ang) * e.radius;
+            twin.y = e.y - Math.sin(e.ang) * e.radius;
+          }
+          g.stats.divisions = (g.stats.divisions || 0) + 1;
+          g.events.push({ type: 'divide', x: e.x, y: e.y });
+        }
+      }
+
+      // Plague, attack 1: the needle.
+      var nd = e.def.needle;
+      if (nd) {
+        var victim = e.stab;
+        if (victim) {
+          if (victim.dead || victim.stabbedBy !== e) {
+            e.stab = null;
+            e.stabT = nd.rest;
+          } else {
+            victim.needleRate += nd.dps;
+          }
+        } else {
+          e.stabT -= dt;
+          if (e.stabT <= 0) {
+            e.stabT = 1;
+            if (g.rng() < nd.chance) {
+              var near = g.towers.filter(function (c) {
+                return !c.dead && !c.stabbedBy && CTD.dist(c.x, c.y, e.x, e.y) <= nd.range + c.r;
+              });
+              if (near.length) {
+                victim = near[Math.floor(g.rng() * near.length)];
+                e.stab = victim;
+                victim.stabbedBy = e;
+                victim.eat = null; // a macrophage drops whatever it was reaching for
+                CTD.Towers.release(victim);
+                g.events.push({ type: 'stab', x: victim.x, y: victim.y, tower: victim.type });
+              }
+            }
+          }
+        }
+      }
+
+      // Plague, attack 2: a cloud that suppresses the immune cells inside it.
+      var cl = e.def.cloud;
+      if (cl) {
+        e.cloudT -= dt;
+        if (e.cloudT <= 0) {
+          e.cloudT = cl.every;
+          g.clouds.push({ x: e.x, y: e.y, r: cl.radius, t: cl.time, max: cl.time, def: cl });
+          g.events.push({ type: 'cloud', x: e.x, y: e.y, r: cl.radius });
+        }
+      }
+
+      // Staph toxins hurt every immune cell near it (added up here, applied in Towers.update).
+      if (e.def.toxin) {
+        for (var q = 0; q < g.towers.length; q++) {
+          var c = g.towers[q];
+          if (!c.dead && CTD.dist(c.x, c.y, e.x, e.y) <= e.def.toxin.range + c.r) c.toxRate += e.def.toxin.dps;
+        }
+      }
 
       // Infected cells keep releasing new viruses while they are alive.
       if (e.def.shed && !(artOn && e.antigen === 'hiv')) {

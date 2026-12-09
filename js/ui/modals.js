@@ -40,30 +40,72 @@
   Modals.menu = function () {
     var App = CTD.App;
     var running = App.started && App.g && !App.g.over;
-    var cast = CTD.TOWER_ORDER.map(function (t) { return artTag(['tower', t], 54); }).join('') +
-      artTag(['enemy', 'common'], 54) + artTag(['enemy', 'cloaked'], 54) + artTag(['enemy', 'hiv'], 54);
+    // every cell and every invader, drifting past in a loop. The strip holds the
+    // line-up twice, so sliding it left by half its width loops without a jump.
+    var lineup = CTD.TOWER_ORDER.map(function (t) { return ['tower', t]; }).concat(
+      ['common', 'cloaked', 'stealth', 'hiv', 'cell_common', 'staph', 'ecoli', 'strep', 'tb', 'plague'].map(function (e) { return ['enemy', e]; }));
+    var once = lineup.map(function (a) { return artTag(a, 54); }).join('');
+    var cast = '<div class="strip">' + once + '<span class="again" aria-hidden="true">' + once + '</span></div>';
     var card = open(
       '<h1>' + T.title + '</h1>' +
       '<div class="cast">' + cast + '</div>' +
       '<p class="tagline">' + T.tagline + '</p>' +
       '<div class="mode">' +
-      '<div><button class="btn" data-act="class">Class Mode</button><small>15 waves, about 20 minutes. Introduces one idea at a time. Start here.</small></div>' +
+      '<div><button class="btn" data-act="class">Class Mode</button><small>' + CTD.RULES.classWaves + ' waves, about 30 minutes: viruses first, then bacteria. Introduces one idea at a time. Start here.</small></div>' +
       '<div><button class="btn" data-act="freeplay">Freeplay</button><small>Endless random waves with every cell unlocked. For when you have finished Class Mode.</small></div>' +
       '</div>' +
       '<div class="btn-row">' +
       (running ? '<button class="btn plain" data-act="resume">Back to game</button>' : '') +
       '<button class="btn plain" data-act="book">Encyclopedia</button>' +
-      '</div>', 'menu');
+      '</div>' +
+      // developer mode: opened by clicking the neutrophil above
+      '<div class="devgate hidden"><input type="password" autocomplete="off" placeholder="Password" maxlength="32">' +
+      '<button class="btn plain" data-act="dev">Enter</button><div class="msg"></div></div>', 'menu');
     Array.prototype.forEach.call(card.querySelectorAll('.cast canvas'), function (c) {
       c.style.background = 'none';
       c.style.border = 'none';
     });
     drawArt(card);
+    var gate = card.querySelector('.devgate'), field = gate.querySelector('input'), msg = gate.querySelector('.msg');
+    function tryPassword() {
+      if (App.unlockDev(field.value)) {
+        field.classList.add('hidden');
+        gate.querySelector('button').classList.add('hidden');
+        msg.textContent = T.ui.devOn;
+        CTD.Sound.play('learn');
+      } else {
+        msg.textContent = T.ui.devWrong;
+        field.value = '';
+        gate.classList.remove('shake');
+        void gate.offsetWidth; // restart the shake
+        gate.classList.add('shake');
+        CTD.Sound.play('nope');
+      }
+    }
+    field.onkeydown = function (ev) { if (ev.key === 'Enter') tryPassword(); };
     card.onclick = function (ev) {
       var act = ev.target.getAttribute && ev.target.getAttribute('data-act');
+      if (ev.target.getAttribute && ev.target.getAttribute('data-art') === 'tower,neutrophil') {
+        CTD.Sound.unlock();
+        gate.classList.remove('hidden');
+        if (App.ui.dev) {
+          // already on: clicking again turns it off
+          App.setDev(false);
+          field.classList.add('hidden');
+          gate.querySelector('button').classList.add('hidden');
+          msg.textContent = T.ui.devOff;
+        } else {
+          field.classList.remove('hidden');
+          gate.querySelector('button').classList.remove('hidden');
+          msg.textContent = '';
+          field.focus();
+        }
+        return;
+      }
       if (!act) return;
       CTD.Sound.unlock();
-      if (act === 'resume') Modals.close();
+      if (act === 'dev') tryPassword();
+      else if (act === 'resume') Modals.close();
       else if (act === 'book') Modals.book(null, Modals.menu);
       else { Modals.close(); App.newGame(act); }
     };
@@ -166,6 +208,8 @@
       row('Infected cells killed cleanly', s.cleanKills) +
       row('Infected cells that burst', s.bursts) +
       row('Helper T-cells lost to HIV', s.helpersLost) +
+      (g.wave >= CTD.RULES.bacteriaWave || s.abxDoses || s.cellsLost ?
+        row('Cells lost to bacteria', s.cellsLost) + row('Antibiotic doses used', s.abxDoses) : '') +
       row('Antigens learned', dots(CTD.ANTIGEN_ORDER.filter(function (a) { return s.learned[a]; }))) +
       row('Got through', leakText) +
       '</table></div><div><table>' + '<tr><td colspan="2"><b>Stopped by</b></td></tr>' + kills + '</table></div></div>' +

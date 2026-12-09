@@ -3,18 +3,31 @@
 // hp      health            shield  glycan shield: soaks up innate damage first
 // speed   pixels / second   detect  chance an innate cell recognises it (1 = always, 0 = never)
 // reward  ATP for a kill    leak    Body Health lost if it reaches the end
+//
+// kind: 'virus' (free virus), 'bacteria' (free bacterium) or 'cell' (infected body cell).
+// NK cells and killer T-cells only attack 'cell'. Antibiotics only hurt 'bacteria'.
 (function () {
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
 
-  // One antigen "colour" per virus family. Adaptive cells learn these one at a time.
+  // One antigen "colour" per virus family or bacterial species. Adaptive cells learn
+  // these one at a time.
+  //   noVaccine  : no vaccine can be bought (the reason is in text.js)
+  //   bacteria   : a bacterial species
+  //   resistGain : antibiotic resistance this species gains each time a dose hits it (0..1)
   CTD.ANTIGENS = {
     common: { name: 'Common virus', color: '#6cc04a', dark: '#2f6b1c' },
     cloaked: { name: 'Cloaked virus', color: '#f08a24', dark: '#8a4a08' },
     stealth: { name: 'Stealth virus', color: '#9b6fe0', dark: '#4b2b8a' },
-    hiv: { name: 'HIV', color: '#e0457b', dark: '#7d1740' }
+    hiv: { name: 'HIV', color: '#e0457b', dark: '#7d1740', noVaccine: true },
+    staph: { name: 'Staph', color: '#f2c12e', dark: '#8a6400', bacteria: true, noVaccine: true, resistGain: 0.2 },
+    ecoli: { name: 'E. coli', color: '#d8b98a', dark: '#7a5a2c', bacteria: true, noVaccine: true, resistGain: 0.18 },
+    strep: { name: 'Strep', color: '#45aee6', dark: '#125480', bacteria: true, noVaccine: true, resistGain: 0.1 },
+    tb: { name: 'TB', color: '#8a97ad', dark: '#3d485b', bacteria: true, resistGain: 0.4 },
+    plague: { name: 'Plague', color: '#565064', dark: '#1f1b29', bacteria: true, noVaccine: true, resistGain: 0.12 }
   };
-  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv'];
+  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv', 'staph', 'ecoli', 'strep', 'tb', 'plague'];
+  CTD.BACTERIA_ORDER = ['staph', 'ecoli', 'strep', 'tb', 'plague'];
 
   var E = (CTD.ENEMIES = {
     common: {
@@ -41,6 +54,49 @@
       name: 'HIV', kind: 'virus', antigen: 'hiv',
       hp: 15, shield: 8, speed: 56, radius: 9, reward: 7, leak: 2, detect: 0.5,
       drain: 2.5, drainRange: 95 // CD4 drained per second from helper T-cells in reach
+    },
+
+    // ---- bacteria: about as tough as an infected cell, and every innate cell sees them.
+    // Staph aureus: its toxins hurt every immune cell within `range` (health per second).
+    staph: {
+      name: 'Staph aureus', kind: 'bacteria', antigen: 'staph',
+      hp: 80, shield: 0, speed: 36, radius: 13, reward: 9, leak: 4, detect: 1,
+      toxin: { dps: 2, range: 55 }
+    },
+    // E. coli: divides in two every `every` seconds, up to `gens` times (1 -> 2 -> 4 -> 8).
+    ecoli: {
+      name: 'E. coli', kind: 'bacteria', antigen: 'ecoli',
+      hp: 50, shield: 0, speed: 46, radius: 11, reward: 5, leak: 2, detect: 1,
+      divide: { every: 7, gens: 3 }
+    },
+    // Strep: at a weak spot in the vessel wall it has `chance` to start digging a
+    // shortcut through the tissue, at `digSpeed` pixels per second (see sim/tunnels.js).
+    strep: {
+      name: 'Strep', kind: 'bacteria', antigen: 'strep',
+      hp: 70, shield: 0, speed: 40, radius: 12, reward: 9, leak: 4, detect: 1,
+      tunnel: { chance: 0.3, digSpeed: 16 }
+    },
+    // Tuberculosis: slow and very tough. Its waxy coat cuts innate damage to `waxy`
+    // of normal, unless the attacker is a macrophage switched on by a helper T-cell.
+    tb: {
+      name: 'Tuberculosis (TB)', kind: 'bacteria', antigen: 'tb',
+      hp: 240, shield: 0, speed: 22, radius: 13, reward: 18, leak: 8, detect: 1,
+      waxy: 0.4
+    },
+    // Plague (Yersinia pestis): the boss of the bacteria. Two attacks.
+    //   needle : every second it has `chance` to stab an immune cell within `range`. It
+    //            stops moving and drains `dps` health per second until that cell dies
+    //            (or is sold) or the plague itself is killed, then waits `rest` seconds.
+    //            `paralyse`: the stabbed cell cannot act.
+    //   cloud  : every `every` seconds (first after `first`) it leaves a cloud of `radius`
+    //            that hangs there for `time` seconds. Immune cells inside it work at
+    //            `rate` of their speed, do `damage` of their damage, and sample, present
+    //            and pass on antigen at `present` of their speed.
+    plague: {
+      name: 'Plague', kind: 'bacteria', boss: true, antigen: 'plague',
+      hp: 700, shield: 0, speed: 18, radius: 22, reward: 60, leak: 30, detect: 1,
+      needle: { chance: 0.15, range: 85, dps: 10, rest: 5, paralyse: true },
+      cloud: { every: 11, first: 4, radius: 105, time: 5, rate: 0.65, damage: 0.7, present: 0.4 }
     }
   });
 

@@ -21,7 +21,12 @@
       cd4: 0, drainT: 0, drainRate: 0,
       launchCd: 0, // neutrophil: time until it next looks for a target
       eat: null, // macrophage: the lunge in progress
-      aim: 0, flash: 0
+      lock: null, skip: {}, // killer T: the lock-on in progress; cells it checked and rejected
+      aim: 0, flash: 0,
+      hp: CTD.RULES.cellHealth, maxHp: CTD.RULES.cellHealth, // only bacteria take this away
+      toxRate: 0, hurtT: 0, // Staph toxins
+      needleRate: 0, stabbedBy: null, // the plague that has its needle in this cell
+      sup: null // the plague cloud it is standing in: { rate, damage, present }
     };
     Towers.recalc(t);
     t.cd4 = t.s.cd4 || 0;
@@ -138,7 +143,7 @@
     }
     if (t.cd > 0) return;
     var range = Towers.range(t);
-    var e = firstInRange(g, t, range, function (e) { return e.kind === 'virus' && Towers.sees(g, t, e); }) ||
+    var e = firstInRange(g, t, range, function (e) { return e.kind !== 'cell' && Towers.sees(g, t, e); }) ||
       firstInRange(g, t, range, function (e) { return e.kind === 'cell' && Towers.sees(g, t, e); });
     if (!e) return;
     aimAt(t, e);
@@ -168,7 +173,7 @@
       var score = 0;
       for (j = 0; j < g.enemies.length; j++) {
         var o = g.enemies[j];
-        if (!o.dead && CTD.dist(o.x, o.y, e.x, e.y) <= blast + o.radius) score += o.kind === 'cell' ? 2 : 1;
+        if (!o.dead && CTD.dist(o.x, o.y, e.x, e.y) <= blast + o.radius) score += o.kind === 'virus' ? 1 : 2;
       }
       if (score > bestScore || (score === bestScore && e.d > best.d)) { best = e; bestScore = score; }
     }
@@ -190,22 +195,41 @@
     g.events.push({ type: 'charge', x: t.x, y: t.y });
   };
 
-  // NK cell: kills infected cells cleanly. Never attacks free virus.
+  // A cell (an infected body cell or a bacterium, never a free virus) that is not
+  // already doomed by damage on its way to it.
+  function worthHitting(e) { return e.kind !== 'virus' && e.hp > e.incoming; }
+  function infectedCell(e) { return e.kind === 'cell' && worthHitting(e); }
+  function bacterium(e) { return e.kind === 'bacteria' && worthHitting(e); }
+
+  // NK cell: kills infected cells cleanly, and attacks bacteria when there is no
+  // infected cell to deal with. Never attacks free virus.
+  // It fires a fan of granules. Each one flies to the cell, latches on, and bursts
+  // a moment later (see Towers.updateShots). The damage lands when it bursts.
   act.nk = function (g, t, dt) {
     if (t.cd > 0) return;
-    var e = firstInRange(g, t, Towers.range(t), function (e) { return e.kind === 'cell'; });
+    var e = firstInRange(g, t, Towers.range(t), infectedCell) || firstInRange(g, t, Towers.range(t), bacterium);
     if (!e) return;
     aimAt(t, e);
     t.cd = t.s.cooldown;
-    g.events.push({ type: 'zap', x: t.x, y: t.y, tx: e.x, ty: e.y, by: 'nk' });
-    CTD.Enemies.damage(g, e, t.s.damage, { kind: 'cyto', tower: t });
+    var n = Math.max(1, Math.round(t.s.granules));
+    for (var i = 0; i < n; i++) {
+      g.shots.push({
+        x: t.x + Math.cos(t.aim) * t.r * 0.7, y: t.y + Math.sin(t.aim) * t.r * 0.7,
+        target: e, tower: t, damage: t.s.damage, speed: t.s.granuleSpeed,
+        curve: n === 1 ? 0 : ((i / (n - 1)) * 2 - 1) * 0.9, // fan out, then curl in
+        delay: i * 0.06, fuse: t.s.fuse + i * 0.07,
+        state: 'fly', timer: 0, dir: t.aim, ang: 0, dead: false
+      });
+      e.incoming += t.s.damage;
+    }
+    g.events.push({ type: 'granules', x: t.x, y: t.y });
   };
 
-  // B cell: fast antibodies at free viruses it has learned. Antibodies tag and slow.
+  // B cell: fast antibodies at free viruses and bacteria it has learned. Antibodies tag and slow.
   act.bcell = function (g, t, dt) {
     if (t.cd > 0) return;
     var range = Towers.range(t);
-    function ok(e) { return e.kind === 'virus' && Towers.knows(g, t, e.antigen); }
+    function ok(e) { return e.kind !== 'cell' && Towers.knows(g, t, e.antigen); }
     var e = firstInRange(g, t, range, function (e) { return ok(e) && e.tagT <= 0; }) || firstInRange(g, t, range, ok);
     if (!e) return;
     aimAt(t, e);
@@ -217,32 +241,143 @@
     CTD.Enemies.damage(g, e, t.s.damage, { kind: 'antibody', tower: t });
   };
 
-  // Killer T-cell: slow, but one hit cleanly kills an infected cell it has learned.
+  // Killer T-cell: one massive, clean shot at an infected cell, in stages.
+  //   probe : reads the cell's MHC. If it shows an antigen this cell has not learned,
+  //           it moves on ("no match") and leaves that cell alone for a while.
+  //           Bacteria show no MHC: it only goes for species it has already learned,
+  //           and only when no infected cell needs it.
+  //   aim   : locked on. Takes aim along a laser sight (the CD28 lock).
+  //   fire  : crosshair locked and flashing; the shot follows.
+  // t.lock = { state, target, t (seconds in this stage), p (0..1 progress), reserved }
+  // Without a living, active helper T-cell in range, probing and aiming run at 25% speed.
+  function knowsAny(g, t) {
+    for (var i = 0; i < CTD.ANTIGEN_ORDER.length; i++) if (Towers.knows(g, t, CTD.ANTIGEN_ORDER[i])) return true;
+    return false;
+  }
+
+  // Give up whatever this cell was doing to an enemy (lost target, sold).
+  Towers.release = function (t) {
+    var c = t.lock;
+    if (c && c.reserved && !c.target.dead) c.target.incoming -= c.reserved;
+    t.lock = null;
+  };
+
+  function shotDamage(t, e) { return t.s.damage * (e.kind === 'bacteria' ? t.s.vsBacteria : 1); }
+
   act.killerT = function (g, t, dt) {
-    if (t.cd > 0) return;
-    var range = Towers.range(t);
-    var hit = 0, helped = true, done = {};
-    for (var n = 0; n < t.s.targets; n++) {
-      var e = firstInRange(g, t, range, function (e) { return e.kind === 'cell' && !done[e.id] && Towers.knows(g, t, e.antigen); });
-      if (!e) break;
-      done[e.id] = true;
-      aimAt(t, e);
-      if (!t.help[e.antigen]) helped = false;
-      g.events.push({ type: 'zap', x: t.x, y: t.y, tx: e.x, ty: e.y, by: 'killerT' });
-      CTD.Enemies.damage(g, e, e.def.boss ? t.s.bossDamage : e.hp, { kind: 'cyto', tower: t });
-      hit++;
+    var k, c = t.lock, range = Towers.range(t), e;
+    for (k in t.skip) { t.skip[k] -= dt; if (t.skip[k] <= 0) delete t.skip[k]; }
+
+    if (!c) {
+      if (t.cd > 0 || !knowsAny(g, t)) return;
+      e = firstInRange(g, t, range, function (e) { return infectedCell(e) && !t.skip[e.id]; }) ||
+        firstInRange(g, t, range, function (e) { return bacterium(e) && Towers.knows(g, t, e.antigen); });
+      if (!e) return;
+      c = t.lock = { state: 'probe', target: e, t: 0, p: 0, reserved: 0 };
     }
-    if (hit) t.cd = t.s.cooldown / (helped ? 1 : CTD.RULES.unhelpedOutput);
+
+    e = c.target;
+    // Lost it: it died, or wandered well out of range before the lock was complete.
+    if (e.dead || (c.state !== 'fire' && CTD.dist(t.x, t.y, e.x, e.y) > range * 1.2 + e.radius)) {
+      Towers.release(t);
+      return;
+    }
+    t.aim = Math.atan2(e.y - t.y, e.x - t.x); // its eyes follow the target
+
+    var known = Towers.knows(g, t, e.antigen);
+    var rate = c.state === 'fire' || !known || t.help[e.antigen] ? 1 : CTD.RULES.unhelpedOutput;
+    c.t += dt * rate;
+
+    if (c.state === 'probe') {
+      c.p = c.t / t.s.probeTime;
+      if (c.p < 1) return;
+      if (!known) {
+        t.skip[e.id] = 2.5;
+        t.lock = null;
+        t.cd = 0.25;
+        g.events.push({ type: 'noMatch', x: e.x, y: e.y - e.radius });
+        return;
+      }
+      if (!worthHitting(e)) { t.lock = null; return; } // someone else has it covered
+      c.state = 'aim';
+      c.t = 0;
+      c.p = 0;
+      c.reserved = shotDamage(t, e);
+      e.incoming += c.reserved;
+      g.events.push({ type: 'mhcMatch', x: e.x, y: e.y - e.radius, antigen: e.antigen, bacteria: e.kind === 'bacteria' });
+    } else if (c.state === 'aim') {
+      c.p = c.t / t.s.aimTime;
+      if (c.p < 1) return;
+      c.state = 'fire';
+      c.t = 0;
+      c.p = 0;
+      g.events.push({ type: 'locked', x: e.x, y: e.y - e.radius, antigen: e.antigen });
+    } else {
+      c.p = c.t / t.s.lockFlash;
+      if (c.p < 1) return;
+      Towers.release(t);
+      t.cd = t.s.recover;
+      t.flash = 0.3; // recoil
+      g.events.push({ type: 'rail', x: t.x, y: t.y, tx: e.x, ty: e.y, r: e.radius, antigen: e.antigen });
+      CTD.Enemies.damage(g, e, shotDamage(t, e), { kind: 'cyto', tower: t });
+    }
+  };
+
+  // Plague clouds: fade them, and mark which cells are standing in one.
+  Towers.updateClouds = function (g, dt) {
+    var i, j, live = false;
+    for (i = 0; i < g.clouds.length; i++) {
+      g.clouds[i].t -= dt;
+      if (g.clouds[i].t > 0) live = true;
+    }
+    if (g.clouds.length) g.clouds = g.clouds.filter(function (c) { return c.t > 0; });
+    for (i = 0; i < g.towers.length; i++) {
+      var t = g.towers[i];
+      t.sup = null;
+      if (!live) continue;
+      for (j = 0; j < g.clouds.length; j++) {
+        var c = g.clouds[j];
+        if (CTD.dist(t.x, t.y, c.x, c.y) <= c.r + t.r && (!t.sup || c.def.rate < t.sup.rate)) t.sup = c.def;
+      }
+    }
   };
 
   Towers.update = function (g, dt) {
+    var R = CTD.RULES, step = dt;
     for (var i = 0; i < g.towers.length; i++) {
+      dt = step;
       var t = g.towers[i];
+      // Health: Staph toxins and the plague's needle (added up by the enemies last
+      // tick) take it away; it comes back once the cell has been left alone for a moment.
+      if (t.stabbedBy && t.stabbedBy.dead) t.stabbedBy = null;
+      var hurt = Math.min(t.toxRate, R.toxinCap) + t.needleRate;
+      if (hurt > 0) {
+        var byNeedle = t.needleRate > 0;
+        t.hp -= hurt * dt;
+        t.hurtT = R.cellRegenDelay;
+        t.toxRate = 0;
+        t.needleRate = 0;
+        if (t.hp <= 0) {
+          t.hp = 0;
+          t.dead = true;
+          Towers.release(t);
+          g.stats.cellsLost = (g.stats.cellsLost || 0) + 1;
+          g.events.push({ type: 'cellLost', x: t.x, y: t.y, tower: t.type, by: byNeedle ? 'needle' : 'toxin' });
+          continue;
+        }
+      } else if (t.hurtT > 0) {
+        t.hurtT -= dt;
+      } else if (t.hp < t.maxHp) {
+        t.hp = Math.min(t.maxHp, t.hp + R.cellRegen * dt);
+      }
+      // A cell on a plague needle is paralysed. A cell in a plague cloud is slowed.
+      if (t.stabbedBy && t.stabbedBy.def.needle.paralyse) continue;
+      if (t.sup) dt *= t.sup.rate;
       if (t.cd > 0) t.cd -= dt;
-      if (t.flash > 0) t.flash -= dt;
+      if (t.flash > 0) t.flash -= step;
       if (act[t.type]) act[t.type](g, t, dt);
     }
-    // neutrophils that just charged have left their posts
+    // neutrophils that just charged have left their posts; cells killed by toxins are gone
     for (i = 0; i < g.towers.length; i++) {
       if (g.towers[i].dead) {
         g.towers = g.towers.filter(function (t) { return !t.dead; });
@@ -318,6 +453,73 @@
     g.units = g.units.filter(function (u) { return !u.dead; });
   };
 
+  // NK granules.
+  //   fly    : homes in on its infected cell, curling in from the side
+  //   stuck  : latched onto the cell's surface, swelling until it bursts
+  //   fizzle : its cell died first and there is no other in reach, so it fades away
+  function nearestCell(g, x, y, reach) {
+    var best = null, bestD = reach;
+    for (var i = 0; i < g.enemies.length; i++) {
+      var e = g.enemies[i];
+      if (e.dead || !worthHitting(e)) continue;
+      var d = CTD.dist(x, y, e.x, e.y);
+      if (d < bestD) { best = e; bestD = d; }
+    }
+    return best;
+  }
+
+  Towers.updateShots = function (g, dt) {
+    for (var i = 0; i < g.shots.length; i++) {
+      var s = g.shots[i], e = s.target;
+      if (s.delay > 0) { s.delay -= dt; continue; }
+
+      if (s.state === 'fizzle') {
+        s.timer -= dt;
+        s.x += Math.cos(s.dir) * s.speed * 0.3 * dt;
+        s.y += Math.sin(s.dir) * s.speed * 0.3 * dt;
+        if (s.timer <= 0) s.dead = true;
+        continue;
+      }
+
+      if (e.dead) {
+        if (s.state === 'stuck') { s.dead = true; continue; } // it went down with the cell
+        var next = nearestCell(g, s.x, s.y, 110);
+        if (!next) { s.state = 'fizzle'; s.timer = 0.35; continue; }
+        s.target = e = next;
+        e.incoming += s.damage;
+      }
+
+      if (s.state === 'fly') {
+        var dx = e.x - s.x, dy = e.y - s.y;
+        var d = Math.sqrt(dx * dx + dy * dy);
+        var step = s.speed * dt;
+        if (d <= e.radius * 0.85 + step) {
+          s.state = 'stuck';
+          s.timer = s.fuse;
+          s.ang = Math.atan2(-dy, -dx);
+          g.events.push({ type: 'latch', x: s.x, y: s.y });
+        } else {
+          s.dir = Math.atan2(dy, dx) + s.curve * Math.min(1, d / 90);
+          s.x += Math.cos(s.dir) * step;
+          s.y += Math.sin(s.dir) * step;
+          continue;
+        }
+      }
+
+      // latched on: ride along with the cell, then burst
+      s.x = e.x + Math.cos(s.ang) * e.radius * 0.8;
+      s.y = e.y + Math.sin(s.ang) * e.radius * 0.8;
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        s.dead = true;
+        e.incoming -= s.damage;
+        g.events.push({ type: 'granulePop', x: s.x, y: s.y });
+        CTD.Enemies.damage(g, e, s.damage, { kind: 'cyto', tower: s.tower });
+      }
+    }
+    g.shots = g.shots.filter(function (s) { return !s.dead; });
+  };
+
   // The net catches everything nearby, whether or not it was recognised.
   // That includes infected cells, which burst if this kills them.
   function explode(g, u) {
@@ -332,12 +534,13 @@
       if (e.dead) continue;
       if (CTD.dist(u.x, u.y, e.x, e.y) > s.blast + e.radius) continue;
       CTD.Enemies.slow(e, s.slow, s.slowTime);
-      CTD.Enemies.damage(g, e, s.damage, src);
+      // nets are made for trapping bacteria
+      CTD.Enemies.damage(g, e, s.damage * (e.kind === 'bacteria' ? s.vsBacteria : 1), src);
     }
   }
 
   Towers.upgradeCost = function (t, i) {
     var u = t.def.upgrades[i];
-    return t.levels[i] < u.costs.length ? u.costs[t.levels[i]] : null;
+    return !u.locked && t.levels[i] < u.costs.length ? u.costs[t.levels[i]] : null;
   };
 })();

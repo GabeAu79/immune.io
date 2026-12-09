@@ -9,7 +9,7 @@
     opts = opts || {};
     var R = CTD.RULES;
     var mode = opts.mode || 'class';
-    return {
+    var g = {
       mode: mode,
       seed: opts.seed || 1,
       rng: CTD.makeRng(opts.seed || 1),
@@ -24,26 +24,42 @@
       towers: [],
       enemies: [],
       units: [], // neutrophils on their one charge
+      shots: [], // NK granules in flight or latched on
       vaccine: {}, // antigen -> last wave number it protects
       serumT: 0, serumCd: 0, artT: 0, artCd: 0,
+      abxT: 0, abxCd: 0, // antibiotics: seconds of the current dose left, and cooldown
+      abxEff: {}, // how well the current dose works on each species (1 - resistance when it began)
+      abxHit: {}, // species the current dose has reached
+      resist: {}, // antigen -> antibiotic resistance, 0..RULES.resistMax
+      clouds: [], // plague clouds hanging over the field: { x, y, r, t, max, def }
+      tunnels: [], // Strep tunnels (see sim/tunnels.js)
+      sites: [], // where tunnels can start
       seen: {}, // enemy types that have appeared
       events: [], // drained by the page for effects, sounds and pop-ups
       nextId: 1,
       time: 0,
       over: false,
+      dev: !!opts.dev, // developer mode: everything unlocked
       won: false,
-      stats: { kills: {}, bursts: 0, cleanKills: 0, leaks: 0, healthLost: 0, helpersLost: 0, atpEarned: 0, learned: {}, leakBy: {}, vaccines: 0 }
+      stats: { kills: {}, bursts: 0, cleanKills: 0, leaks: 0, healthLost: 0, helpersLost: 0, atpEarned: 0, learned: {}, leakBy: {}, vaccines: 0, cellsLost: 0, abxDoses: 0 }
     };
+    g.sites = CTD.Tunnels.sites(g.path);
+    return g;
   };
 
   Game.unlocked = function (g, type) {
-    if (g.mode === 'freeplay') return true;
+    if (g.mode === 'freeplay' || g.dev) return true;
     if (CTD.TOWERS[type].arm !== 'adaptive') return true;
     return g.wave + 1 >= CTD.RULES.adaptiveUnlockWave;
   };
 
   Game.artUnlocked = function (g) {
-    return g.mode === 'freeplay' || g.wave + 1 >= CTD.RULES.artUnlockWave;
+    return g.mode === 'freeplay' || g.dev || g.wave + 1 >= CTD.RULES.artUnlockWave;
+  };
+
+  // Bacteria and antibiotics arrive late in Class mode.
+  Game.abxUnlocked = function (g) {
+    return g.mode === 'freeplay' || g.dev || g.wave + 1 >= CTD.RULES.bacteriaWave;
   };
 
   Game.vaccineActive = function (g, antigen) {
@@ -83,6 +99,15 @@
     return true;
   };
 
+  // Developer mode: drop `count` enemies of any type at the vessel entry, spaced out.
+  Game.devSpawn = function (g, type, count, hpMul) {
+    var def = CTD.ENEMIES[type];
+    if (!def) return 0;
+    var gap = def.radius * 2 + 4;
+    for (var i = 0; i < count; i++) CTD.Enemies.spawn(g, type, (count - 1 - i) * gap, { hpMul: hpMul || 1 });
+    return count;
+  };
+
   Game.sellValue = function (t) {
     return Math.round(t.spent * CTD.RULES.sellBack);
   };
@@ -90,6 +115,7 @@
   Game.sell = function (g, t) {
     if (t.dead) return;
     t.dead = true;
+    CTD.Towers.release(t);
     g.atp += Game.sellValue(t);
     g.towers = g.towers.filter(function (o) { return o !== t; });
   };
@@ -98,7 +124,7 @@
 
   // Vaccine: between waves only. Trains adaptive cells against one virus type for a few waves.
   Game.canVaccinate = function (g, antigen) {
-    return !g.inWave && antigen !== 'hiv' && g.atp >= CTD.RULES.vaccineCost &&
+    return !g.inWave && !CTD.ANTIGENS[antigen].noVaccine && g.atp >= CTD.RULES.vaccineCost &&
       Game.unlocked(g, 'helperT') && !(g.vaccine[antigen] >= g.wave + CTD.RULES.vaccineWaves);
   };
 
@@ -136,6 +162,48 @@
     return true;
   };
 
+  // Antibiotics: a rain of medicine that damages every bacterium on the field, and does
+  // nothing at all to viruses or infected cells. Each species the dose reaches becomes
+  // more resistant, so the next dose does less to it. Resistance fades slowly, wave by wave.
+  Game.canAbx = function (g) {
+    return Game.abxUnlocked(g) && g.inWave && g.abxCd <= 0 && g.atp >= CTD.RULES.abxCost;
+  };
+
+  Game.resistance = function (g, antigen) {
+    return g.resist[antigen] || 0;
+  };
+
+  Game.useAbx = function (g) {
+    if (!Game.canAbx(g)) return false;
+    var R = CTD.RULES;
+    g.atp -= R.abxCost;
+    g.abxT = R.abxTime;
+    g.abxCd = R.abxCooldown;
+    g.abxEff = {};
+    g.abxHit = {};
+    CTD.BACTERIA_ORDER.forEach(function (a) { g.abxEff[a] = 1 - Game.resistance(g, a); });
+    g.stats.abxDoses++;
+    var any = g.enemies.some(function (e) { return !e.dead && e.kind === 'bacteria'; });
+    g.events.push({ type: 'abx', bacteria: any });
+    return true;
+  };
+
+  function abxTick(g, dt) {
+    var R = CTD.RULES, src = { kind: 'abx', tower: null };
+    for (var i = 0, n = g.enemies.length; i < n; i++) {
+      var e = g.enemies[i];
+      if (e.dead || e.kind !== 'bacteria') continue;
+      var a = e.antigen;
+      if (!g.abxHit[a]) {
+        // the survivors of this dose are the ones that cope with it best
+        g.abxHit[a] = true;
+        g.resist[a] = Math.min(R.resistMax, Game.resistance(g, a) + CTD.ANTIGENS[a].resistGain);
+        g.events.push({ type: 'resist', antigen: a, value: g.resist[a], was: 1 - g.abxEff[a] });
+      }
+      CTD.Enemies.damage(g, e, (R.abxDamage / R.abxTime) * e.hpMul * g.abxEff[a] * dt, src);
+    }
+  }
+
   // --- waves ---
 
   Game.nextWaveSpec = function (g) {
@@ -166,6 +234,8 @@
     g.stats.atpEarned += bonus;
     g.serumT = 0;
     g.artT = 0;
+    g.abxT = 0;
+    for (var a in g.resist) g.resist[a] = Math.max(0, g.resist[a] - R.resistDecay);
     var mutated = CTD.Adaptive.mutateHiv(g);
     g.events.push({ type: 'waveEnd', wave: g.wave, bonus: bonus, hivMutated: mutated });
     if (g.mode === 'class' && g.wave === R.classWaves && !g.won) {
@@ -174,12 +244,12 @@
     }
   }
 
-  // Serum: every free virus (except HIV) is tagged, slowed and slowly neutralised.
+  // Serum: every free virus and bacterium (except HIV) is tagged, slowed and slowly neutralised.
   function serumTick(g, dt) {
     var src = { kind: 'serum', tower: null };
     for (var i = 0, n = g.enemies.length; i < n; i++) {
       var e = g.enemies[i];
-      if (e.dead || e.kind !== 'virus' || e.antigen === 'hiv') continue;
+      if (e.dead || e.kind === 'cell' || e.antigen === 'hiv') continue;
       e.tagT = Math.max(e.tagT, 0.5);
       CTD.Enemies.slow(e, 0.7, 0.5);
       CTD.Enemies.damage(g, e, 1.2 * g.hpMul * dt, src);
@@ -194,6 +264,8 @@
     if (g.artCd > 0) g.artCd -= dt;
     if (g.serumT > 0) { g.serumT -= dt; serumTick(g, dt); }
     if (g.artT > 0) g.artT -= dt;
+    if (g.abxCd > 0) g.abxCd -= dt;
+    if (g.abxT > 0) { abxTick(g, Math.min(dt, g.abxT)); g.abxT -= dt; }
 
     if (g.inWave) {
       g.waveClock += dt;
@@ -202,9 +274,12 @@
       }
     }
 
+    CTD.Towers.updateClouds(g, dt);
     CTD.Adaptive.update(g, dt);
     CTD.Towers.update(g, dt);
     CTD.Towers.updateUnits(g, dt);
+    CTD.Towers.updateShots(g, dt);
+    CTD.Tunnels.update(g, dt);
     CTD.Enemies.update(g, dt);
 
     var alive = false;

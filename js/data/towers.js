@@ -16,6 +16,7 @@
     sampleThreshold: 12, // antigen samples a presenter needs before it can present
     primeTime: 6, // seconds for a helper T-cell to be primed (at speed 1)
     learnTime: 4, // seconds for a B / killer T cell to be activated by a helper
+    relayTime: 4, // seconds for one dendritic cell to pass an antigen on to the next (at speed 1)
     unhelpedOutput: 0.25, // B / killer T output without a living, active helper T in range
     cd4Regen: 2, // helper T CD4 recovered per second when HIV is not attacking it
     cd4DrainCap: 12, // most CD4 one helper T can lose per second, however much HIV is near
@@ -29,7 +30,28 @@
     artCooldown: 30,
     adaptiveUnlockWave: 4,
     artUnlockWave: 12,
-    classWaves: 15
+    classWaves: 20,
+
+    // --- bacteria
+    bacteriaWave: 16, // Class mode: bacteria, and antibiotics, arrive from this wave
+    // Antibiotics: a dose rains for abxTime seconds and does abxDamage in total to every
+    // bacterium (scaled with the wave like enemy health), less that species' resistance.
+    abxCost: 120,
+    abxTime: 4,
+    abxDamage: 90,
+    abxCooldown: 20,
+    resistMax: 0.9, // resistance never goes above this (0.9 = antibiotics do 10%)
+    resistDecay: 0.05, // resistance lost by every species at the end of each wave
+    // Immune cells have health. Only bacterial toxins (Staph) take it away.
+    cellHealth: 100,
+    cellRegen: 5, // health recovered per second...
+    cellRegenDelay: 1.5, // ...once it has been safe for this long
+    toxinCap: 8, // most health one cell can lose per second, however many Staph are near
+    // Strep tunnels (see sim/tunnels.js)
+    maxTunnels: 2, // open at the same time
+    tunnelFollow: 0.5, // chance that a pathogen reaching a tunnel mouth takes it
+    tunnelOpen: 5, // seconds a finished tunnel stays fully open before it starts to heal
+    tunnelHeal: 12 // pixels per second the healed part grows, in each direction
   };
 
   CTD.TOWER_ORDER = ['macrophage', 'neutrophil', 'nk', 'dc', 'helperT', 'bcell', 'killerT'];
@@ -49,16 +71,20 @@
       // Single use: it charges once, bursts into a net, and is gone. Cheap, no upgrades.
       // windup / fuse are the seconds it spends revving up and swelling before the burst.
       arm: 'innate', cost: 40, radius: 13, consumable: true,
-      stats: { range: 115, damage: 30, blast: 62, flySpeed: 260, windup: 0.4, fuse: 0.65, slow: 0.45, slowTime: 3 },
+      // vsBacteria: its net does this many times the damage to bacteria.
+      stats: { range: 115, damage: 30, blast: 62, flySpeed: 260, windup: 0.4, fuse: 0.65, slow: 0.45, slowTime: 3, vsBacteria: 3 },
       upgrades: []
     },
     nk: {
+      // Fires a volley of `granules`. Each flies at `granuleSpeed`, latches onto the
+      // infected cell, and bursts `fuse` seconds later for `damage`.
       arm: 'innate', cost: 180, radius: 16,
-      stats: { range: 105, damage: 36, cooldown: 1.1 },
+      stats: { range: 105, damage: 18, cooldown: 1.1, granules: 2, granuleSpeed: 230, fuse: 0.4 },
       upgrades: [
         { key: 'damage', costs: [80, 140, 220], mul: { damage: [1.6, 2.4, 3.5] } },
         { key: 'range', costs: [60, 100, 160], mul: { range: [1.15, 1.3, 1.45] } },
-        { key: 'speed', costs: [70, 120, 190], mul: { cooldown: [0.8, 0.64, 0.5] } }
+        { key: 'speed', costs: [70, 120, 190], mul: { cooldown: [0.8, 0.64, 0.5], granuleSpeed: [1.25, 1.55, 1.9] } },
+        { key: 'count', costs: [120, 200], add: { granules: [1, 2] } }
       ]
     },
     dc: {
@@ -90,12 +116,22 @@
       ]
     },
     killerT: {
+      // One shot at a time, in stages (all in seconds):
+      //   probeTime : checking an infected cell's MHC
+      //   aimTime   : taking aim along the laser sight (the CD28 lock)
+      //   lockFlash : the beat between "locked" and the shot
+      //   recover   : pause after the shot
+      // `damage` kills an ordinary infected cell outright up to wave 18 of Class mode.
+      // `vsBacteria` scales the shot against bacteria: infected cells are its real job.
+      // An upgrade with `locked: true` is shown greyed out and cannot be bought yet.
       arm: 'adaptive', cost: 220, radius: 15,
-      stats: { range: 115, cooldown: 2.8, bossDamage: 220, targets: 1 },
+      stats: { range: 115, damage: 320, vsBacteria: 0.5, probeTime: 0.6, aimTime: 1.8, lockFlash: 0.45, recover: 0.6 },
       upgrades: [
-        { key: 'speed', costs: [80, 130, 210], mul: { cooldown: [0.8, 0.62, 0.48] } },
+        { key: 'aim', costs: [80, 130, 210], mul: { aimTime: [0.8, 0.62, 0.48] } },
         { key: 'range', costs: [60, 100, 160], mul: { range: [1.15, 1.3, 1.45] } },
-        { key: 'multi', costs: [150, 260], add: { targets: [1, 2] }, mul: { bossDamage: [1.5, 2.2] } }
+        { key: 'damage', costs: [90, 150, 240], mul: { damage: [1.6, 2.4, 3.5] } },
+        { key: 'probe', costs: [50, 90, 140], mul: { probeTime: [0.7, 0.5, 0.35] } },
+        { key: 'car', costs: [], locked: true }
       ]
     }
   };

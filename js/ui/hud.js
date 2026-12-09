@@ -40,11 +40,12 @@
       shopBtns[type] = b;
     });
 
-    [['vaccine', 'vaccine'], ['serum', 'serum'], ['art', 'art']].forEach(function (pair) {
+    [['vaccine', 'vaccine'], ['serum', 'serum'], ['art', 'art'], ['abx', 'abx']].forEach(function (pair) {
       var item = pair[0];
       var b = document.createElement('button');
       b.className = 'shop-btn clinic-btn';
-      b.innerHTML = '<canvas></canvas><span class="name">' + (item === 'art' ? 'HIV Medicine' : T.items[item].name) + '</span><span class="cost"></span>';
+      // &shy; lets the long word break where the button is narrow
+      b.innerHTML = '<canvas></canvas><span class="name">' + (item === 'art' ? 'HIV Medicine' : item === 'abx' ? 'Anti&shy;biotics' : T.items[item].name) + '</span><span class="cost"></span>';
       CTD.Draw.icon(b.querySelector('canvas'), [pair[1]], 26);
       b.addEventListener('click', function () {
         CTD.Sound.unlock();
@@ -54,6 +55,8 @@
         } else if (item === 'serum') {
           ok = CTD.Game.useSerum(g);
           if (ok) CTD.Draw.banner('Antibody serum!', '#ffe08a');
+        } else if (item === 'abx') {
+          ok = CTD.Game.useAbx(g); // the banner comes from the game event
         } else {
           ok = CTD.Game.useArt(g);
           if (ok) CTD.Draw.banner('HIV medicine working', '#ff9fc0');
@@ -110,6 +113,59 @@
     });
   };
 
+  // ---------------------------------------------------------------- developer tools
+
+  var dev = { count: 1, hp: 1, built: false };
+  var DEV_COUNTS = [1, 5, 20], DEV_HP = [1, 2, 4, 8];
+
+  function buildDev() {
+    var body = $('dev-body'), App = CTD.App;
+    var spawns = document.createElement('div'), tools = document.createElement('div');
+    spawns.className = tools.className = 'row';
+    body.appendChild(spawns);
+    body.appendChild(tools);
+    dev.built = true;
+    Object.keys(CTD.ENEMIES).forEach(function (type) {
+      var b = document.createElement('button');
+      b.className = 'spawn';
+      b.title = 'Spawn: ' + CTD.ENEMIES[type].name;
+      b.innerHTML = '<canvas></canvas>';
+      CTD.Draw.icon(b.firstChild, ['enemy', type], 24);
+      b.addEventListener('click', function () {
+        CTD.Sound.unlock();
+        CTD.Game.devSpawn(App.g, type, dev.count, dev.hp);
+      });
+      spawns.appendChild(b);
+    });
+    function cycle(label, list, key) {
+      var b = document.createElement('button');
+      function show() { b.textContent = label + dev[key]; }
+      b.addEventListener('click', function () { dev[key] = list[(list.indexOf(dev[key]) + 1) % list.length]; show(); });
+      show();
+      tools.appendChild(b);
+    }
+    cycle('Spawn x', DEV_COUNTS, 'count');
+    cycle('Enemy HP x', DEV_HP, 'hp');
+    var skip = document.createElement('button');
+    skip.textContent = 'Skip wave';
+    skip.title = 'End the wave in progress, or jump past the next one';
+    skip.addEventListener('click', function () { App.skipWave(); });
+    tools.appendChild(skip);
+    var clear = document.createElement('button');
+    clear.textContent = 'Clear enemies';
+    clear.addEventListener('click', function () {
+      // gone without rewards, bursts or leaks
+      App.g.enemies.forEach(function (e) { e.dead = true; });
+    });
+    tools.appendChild(clear);
+    $('dev-toggle').addEventListener('click', function () { body.classList.toggle('closed'); });
+  }
+
+  Hud.setDev = function (on) {
+    if (on && !dev.built) buildDev();
+    $('dev').classList.toggle('hidden', !on);
+  };
+
   // ---------------------------------------------------------------- info box
 
   function setInfo(mode, key) {
@@ -126,6 +182,19 @@
     }).join('') + '</div>';
   }
 
+  // Antibiotic resistance of each species that has any.
+  function resistSig(g) {
+    return CTD.BACTERIA_ORDER.map(function (a) { return Math.round(CTD.Game.resistance(g, a) * 100); }).join(',');
+  }
+
+  function resistHtml(g, always) {
+    var parts = CTD.BACTERIA_ORDER.filter(function (a) { return CTD.Game.resistance(g, a) > 0.005; }).map(function (a) {
+      return '<span class="nb">' + dotsHtml([a]) + ' ' + CTD.ANTIGENS[a].name + ' ' + Math.round(CTD.Game.resistance(g, a) * 100) + '%</span>';
+    });
+    if (!parts.length && !always) return '';
+    return '<div class="resist"><b>' + T.ui.resistance + ':</b> ' + (parts.length ? parts.join(' ') : 'none yet') + '</div>';
+  }
+
   function renderInfo(g, ui) {
     var el = $('info'), html, sig;
     if (info.mode === 'tower') {
@@ -134,29 +203,35 @@
       if (sig === info.sig) return;
       html = '<div class="title">' + tx.name + '<span class="tag ' + def.arm + '">' + T.arm[def.arm] + '</span></div>' +
         '<div>' + tx.desc + '</div>' +
-        (CTD.Game.unlocked(g, type) ? '' : '<div class="hint"><b>' + T.ui.locked + R.adaptiveUnlockWave + '.</b></div>') +
+        (CTD.Game.unlocked(g, type) ? '' : '<div class="hint"><b>' + T.ui.unlocks + R.adaptiveUnlockWave + '.</b></div>') +
         (ui.placing ? '<div class="hint">' + (ui.touch ? T.ui.hintPlaceTouch : T.ui.hintPlace) + '</div>' : '');
     } else if (info.mode === 'item') {
-      sig = 'item' + info.key;
+      sig = 'item' + info.key + (info.key === 'abx' ? resistSig(g) : '');
       if (sig === info.sig) return;
-      html = '<div class="title">' + T.items[info.key].name + '</div><div>' + T.items[info.key].desc + '</div>';
+      html = '<div class="title">' + T.items[info.key].name + '</div><div>' + T.items[info.key].desc + '</div>' +
+        (info.key === 'abx' ? resistHtml(g, true) : '');
     } else if (info.mode === 'vaccine') {
-      sig = 'vac' + g.atp + g.wave + JSON.stringify(g.vaccine);
+      sig = 'vac' + g.atp + g.wave + JSON.stringify(g.vaccine) + CTD.Game.abxUnlocked(g);
       if (sig === info.sig) return;
+      // bacteria are not listed until they have arrived
+      var known = CTD.ANTIGEN_ORDER.filter(function (a) { return !CTD.ANTIGENS[a].bacteria || CTD.Game.abxUnlocked(g); });
       html = '<div class="title">Vaccinate against... <span class="tag adaptive">' + R.vaccineCost + ' ATP</span></div><div class="picks">' +
-        CTD.ANTIGEN_ORDER.map(function (a) {
+        known.filter(function (a) { return !CTD.ANTIGENS[a].noVaccine; }).map(function (a) {
           var A = CTD.ANTIGENS[a];
-          var active = CTD.Game.vaccineActive(g, a);
-          var note = a === 'hiv' ? T.items.noHivVaccine : active ? 'protected through wave ' + g.vaccine[a] : '';
+          var note = CTD.Game.vaccineActive(g, a) ? 'protected through wave ' + g.vaccine[a] : '';
           return '<button class="pick" data-vac="' + a + '"' + (CTD.Game.canVaccinate(g, a) ? '' : ' disabled') + '>' +
-            '<span class="dot" style="background:' + A.color + '"></span><span>' + A.name + (note ? '<br><small>' + note + '</small>' : '') + '</span></button>';
-        }).join('') + '</div>';
+            '<span class="dot" style="background:' + A.color + '"></span><span>' + (T.items.vaccineName[a] || A.name) + (note ? '<br><small>' + note + '</small>' : '') + '</span></button>';
+        }).join('') + '</div>' +
+        // the ones nobody can be vaccinated against, and why
+        '<div class="hint novac"><b>' + T.items.noVaccineLabel + '</b> ' + known.filter(function (a) { return CTD.ANTIGENS[a].noVaccine; }).map(function (a) {
+          return '<span class="nb">' + dotsHtml([a]) + ' ' + CTD.ANTIGENS[a].name + '</span>' + (T.items.noVaccine[a] ? ' (' + T.items.noVaccine[a] + ')' : '');
+        }).join(', ') + '.</div>';
     } else {
       var spec = g.inWave ? CTD.Waves.get(g.mode, g.wave, g.seed) : CTD.Game.nextWaveSpec(g);
-      sig = 'wave' + g.wave + g.inWave + ui.touch;
+      sig = 'wave' + g.wave + g.inWave + ui.touch + resistSig(g);
       if (sig !== info.sig) {
         html = '<div class="title">' + (g.inWave ? 'Wave ' + g.wave + ' <span id="left"></span>' : T.ui.nextWave + ': ' + (g.wave + 1)) + '</div>' +
-          previewHtml(spec) + '<div class="hint">' + (ui.touch ? T.ui.hintIdleTouch : T.ui.hintIdle) + '</div>';
+          previewHtml(spec) + resistHtml(g) + '<div class="hint">' + (ui.touch ? T.ui.hintIdleTouch : T.ui.hintIdle) + '</div>';
       }
     }
     if (html !== undefined) {
@@ -204,6 +279,13 @@
     }
 
     var html = '';
+    if (t.stabbedBy) html += '<div class="status bad">' + T.status.stabbed + '</div>';
+    else if (t.sup) html += '<div class="status bad">' + T.status.suppressed + '</div>';
+    else if (t.hurtT >= R.cellRegenDelay - 0.1) html += '<div class="status bad">' + T.status.hurt + '</div>';
+    if (t.hp < t.maxHp) {
+      html += '<div class="cd4">' + T.ui.health + ' <span class="bar"><span style="width:' + Math.max(0, (t.hp / t.maxHp) * 100) + '%;background:' +
+        (t.hp > t.maxHp * 0.5 ? '#6cc04a' : t.hp > t.maxHp * 0.25 ? '#f0b429' : '#e2574c') + '"></span></span>' + Math.max(0, Math.ceil(t.hp)) + '</div>';
+    }
     var st = CTD.Adaptive.status(g, t);
     if (st) {
       html += '<div class="status ' + st.state + '">' + st.text +
@@ -226,6 +308,12 @@
     if (t.def.consumable) html += '<div class="status">' + T.ui.singleUse + '</div><div>' + tx.desc + '</div>';
     t.def.upgrades.forEach(function (u, i) {
       var ut = T.upgrades[t.type][u.key];
+      if (u.locked) {
+        // not in the game yet: shown greyed out
+        html += '<button class="up-btn soon" disabled><span class="n">' + ut.name + '</span>' +
+          '<span class="c">' + T.ui.soon + '</span><span class="d">' + ut.desc + '</span></button>';
+        return;
+      }
       var cost = CTD.Towers.upgradeCost(t, i);
       var pips = '';
       for (var k = 0; k < u.costs.length; k++) pips += k < t.levels[i] ? '●' : '○';
@@ -256,7 +344,7 @@
     if (!g) return;
     var classMode = g.mode === 'class';
     setText('wave', classMode && g.wave <= R.classWaves ? g.wave + ' / ' + R.classWaves : String(g.wave));
-    setText('atp', String(Math.floor(g.atp)));
+    setText('atp', ui.dev ? '∞' : String(Math.floor(g.atp)));
     setText('health', String(Math.ceil(g.health)));
     var hp = Math.max(0, g.health / R.startHealth) * 100;
     if (last.hp !== hp) {
@@ -286,11 +374,14 @@
     clinic('vaccine', !adaptive ? 'Wave ' + R.adaptiveUnlockWave : g.inWave ? 'between waves' : R.vaccineCost + ' ATP',
       adaptive && !g.inWave && g.atp >= R.vaccineCost, g.inWave || !adaptive);
     clinicBtns.vaccine.classList.toggle('selected', info.mode === 'vaccine');
-    clinic('serum', g.serumCd > 0 ? Math.ceil(g.serumCd) + 's' : !g.inWave ? 'during wave' : R.serumCost + ' ATP',
+    clinic('serum', g.serumCd > 0 ? Math.ceil(g.serumCd) + 's' : !g.inWave ? 'in a wave' : R.serumCost + ' ATP',
       CTD.Game.canSerum(g), g.serumCd > 0 || !g.inWave);
     var artOk = CTD.Game.artUnlocked(g);
-    clinic('art', !artOk ? 'Wave ' + R.artUnlockWave : g.artCd > 0 ? Math.ceil(g.artCd) + 's' : !g.inWave ? 'during wave' : R.artCost + ' ATP',
+    clinic('art', !artOk ? 'Wave ' + R.artUnlockWave : g.artCd > 0 ? Math.ceil(g.artCd) + 's' : !g.inWave ? 'in a wave' : R.artCost + ' ATP',
       CTD.Game.canArt(g), !artOk || g.artCd > 0 || !g.inWave);
+    var abxOk = CTD.Game.abxUnlocked(g);
+    clinic('abx', !abxOk ? 'Wave ' + R.bacteriaWave : g.abxCd > 0 ? Math.ceil(g.abxCd) + 's' : !g.inWave ? 'in a wave' : R.abxCost + ' ATP',
+      CTD.Game.canAbx(g), !abxOk || g.abxCd > 0 || !g.inWave);
 
     if (info.mode === 'vaccine' && g.inWave) setInfo('wave');
 

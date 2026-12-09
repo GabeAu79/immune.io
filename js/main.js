@@ -11,23 +11,59 @@
 
   var App = (CTD.App = {
     g: null,
-    ui: { placing: null, selected: null, hover: { x: 0, y: 0, on: false }, paused: false, speed: 1, layout: 'desk', fieldScale: 1, touch: false },
+    ui: { placing: null, selected: null, hover: { x: 0, y: 0, on: false }, paused: false, speed: 1, layout: 'desk', fieldScale: 1, touch: false, dev: false },
     time: 0
   });
   var acc = 0, lastTs = 0;
   var BOOMS = ['KA-BOOM!', 'SPLAT!', 'KABLOOEY!', 'POP!'];
   var briefed = {};
   var pendingBriefing = null;
+  var resistNotes = []; // species whose antibiotic resistance just rose, for one banner
+  var toldTunnel = false;
 
   // ---------------------------------------------------------------- actions
 
+  // Developer mode: every cell unlocked, unlimited ATP, and a panel to spawn any
+  // enemy. Unlocked from the menu (click the neutrophil). The password is kept as
+  // a hash so it is not sitting in the source in plain sight; this is a gate for
+  // curious students, not real security.
+  var DEV_HASH = 3687712978;
+  var DEV_ATP = 999999;
+  var atpBeforeDev = null;
+
+  function hash(text) {
+    var h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+    return h;
+  }
+
+  App.unlockDev = function (password) {
+    if (hash(String(password || '').trim().toLowerCase()) !== DEV_HASH) return false;
+    App.setDev(true);
+    return true;
+  };
+
+  App.setDev = function (on) {
+    var g = App.g;
+    if (on === App.ui.dev) return;
+    App.ui.dev = on;
+    if (g) {
+      g.dev = on;
+      if (on) atpBeforeDev = g.atp; else if (atpBeforeDev !== null) g.atp = Math.min(g.atp, atpBeforeDev);
+    }
+    if (!on) atpBeforeDev = null;
+    Hud.setDev(on);
+  };
+
   App.newGame = function (mode) {
-    App.g = Game.create({ mode: mode, seed: 1 + Math.floor(Math.random() * 100000) });
+    App.g = Game.create({ mode: mode, seed: 1 + Math.floor(Math.random() * 100000), dev: App.ui.dev });
+    atpBeforeDev = App.ui.dev ? App.g.atp : null;
     App.started = true;
     App.ui.placing = null;
     App.ui.selected = null;
     App.ui.paused = false;
     briefed = {};
+    toldTunnel = false;
     Draw.clearFx();
     Hud.reset();
     brief(1);
@@ -57,6 +93,20 @@
     }
   };
 
+  // Developer mode: end the wave in progress (no rewards for what was left), or, between
+  // waves, jump past the next one. Either way the next wave's briefing cards are shown.
+  App.skipWave = function () {
+    var g = App.g;
+    if (!g || g.over) return;
+    if (g.inWave) {
+      g.queue = [];
+      g.enemies.forEach(function (e) { e.dead = true; });
+    } else {
+      g.wave++;
+      brief(g.wave + 1);
+    }
+  };
+
   // Class mode: show the cards that introduce what the next wave brings.
   function brief(wave) {
     var g = App.g;
@@ -71,7 +121,8 @@
     var g = App.g, A = ev.antigen ? CTD.ANTIGENS[ev.antigen] : null;
     switch (ev.type) {
       case 'pop':
-        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, life: 0.3, max: 0.3 });
+        if (ev.big) Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 10, spread: 22, size: 4, life: 0.45, max: 0.45 });
+        else Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, life: 0.3, max: 0.3 });
         if (ev.reward > 1) Draw.floatText(ev.x, ev.y - 8, '+' + ev.reward, '#ffe08a', 11);
         Sound.play('pop', 0.04);
         break;
@@ -103,10 +154,35 @@
       case 'refund':
         Draw.floatText(ev.x, ev.y - 10, '+' + ev.amount + ' ATP', '#ffe08a', 13);
         break;
-      case 'zap':
-        Draw.fx({ kind: 'line', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, color: ev.by === 'nk' ? '#ff7b6e' : '#8fa0ff', lw: 4, dash: [3, 6], life: 0.25, max: 0.25 });
-        Draw.fx({ kind: 'ring', x: ev.tx, y: ev.ty, r0: 4, r1: 18, color: '#fff', lw: 3, life: 0.25, max: 0.25 });
-        Sound.play('zap', 0.08);
+      case 'granules':
+        Sound.play('pew', 0.06);
+        break;
+      case 'latch':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 2, r1: 9, color: '#fff', lw: 2, life: 0.15, max: 0.15 });
+        break;
+      case 'granulePop':
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: 11, life: 0.14, max: 0.14 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: 19, color: '#ff7b6e', lw: 3.5, life: 0.28, max: 0.28 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#8f2018', n: 7, spread: 15, size: 2.8, life: 0.35, max: 0.35 });
+        Sound.play('snap', 0.05);
+        break;
+      case 'mhcMatch':
+        Draw.floatText(ev.x, ev.y - 8, ev.bacteria ? T.ui.antigenMatch : T.ui.mhcMatch, A.color, 12);
+        Sound.play('lock', 0.1);
+        break;
+      case 'noMatch':
+        Draw.floatText(ev.x, ev.y - 8, T.ui.noMatch, '#dfe6f2', 11);
+        break;
+      case 'locked':
+        Draw.floatText(ev.x, ev.y - 8, T.ui.locked, '#ff6b5e', 13);
+        Sound.play('locked', 0.1);
+        break;
+      case 'rail':
+        Draw.fx({ kind: 'rail', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, r: ev.r, life: 0.7, max: 0.7 });
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: 13, color: '#9db6ff', alpha: 0.6, life: 0.14, max: 0.14 });
+        Draw.fx({ kind: 'flash', x: ev.tx, y: ev.ty, r: ev.r * 1.2, color: '#9db6ff', alpha: 0.6, life: 0.2, max: 0.2 });
+        Draw.fx({ kind: 'ring', x: ev.tx, y: ev.ty, r0: 6, r1: ev.r * 2.2, color: '#7f9cf5', lw: 4, life: 0.4, max: 0.4 });
+        Sound.play('rail', 0.08);
         break;
       case 'antibody':
         Draw.fx({ kind: 'antibody', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, life: 0.12, max: 0.12 });
@@ -136,6 +212,10 @@
       case 'presenting':
         Draw.floatText(ev.x, ev.y - 24, 'Antigen ready!', A.color, 13);
         break;
+      case 'relayed':
+        Draw.floatText(ev.x, ev.y - 24, T.ui.relayed, A.color, 13);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 34, color: A.color, lw: 3, life: 0.45, max: 0.45 });
+        break;
       case 'helperActive':
         Draw.floatText(ev.x, ev.y - 24, 'Helper T activated!', A.color, 14);
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 12, r1: 60, color: A.color, lw: 4, life: 0.6, max: 0.6 });
@@ -150,6 +230,51 @@
         Draw.banner(T.ui.helperLost, '#ff9fc0');
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 70, color: '#e0457b', lw: 6, life: 0.7, max: 0.7 });
         Sound.play('lost');
+        break;
+      case 'abx':
+        Draw.banner(T.ui.abx, '#9fe8dc');
+        if (!ev.bacteria) Draw.banner(T.ui.abxNoBacteria, '#ffd166');
+        Sound.play('rain');
+        break;
+      case 'resist':
+        resistNotes.push(A.name + ' ' + Math.round(ev.value * 100) + '%');
+        break;
+      case 'divide':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 6, r1: 20, color: '#fff', lw: 2.5, life: 0.3, max: 0.3 });
+        Draw.floatText(ev.x, ev.y - 14, T.ui.divide, '#fff3c4', 12);
+        Sound.play('split', 0.12);
+        break;
+      case 'tunnelStart':
+        Draw.floatText(ev.x, ev.y - 26, T.ui.tunnelStart, '#9fd8ff', 14);
+        if (!toldTunnel) { toldTunnel = true; Draw.banner(T.ui.tunnel, '#9fd8ff'); }
+        Sound.play('dig', 0.3);
+        break;
+      case 'tunnelOpen':
+        Draw.floatText(ev.x, ev.y - 26, T.ui.tunnelOpen, '#ff8a6b', 14);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: 34, color: '#ff8a6b', lw: 4, life: 0.4, max: 0.4 });
+        Sound.play('burst', 0.2);
+        break;
+      case 'tunnelCollapse':
+        Draw.floatText(ev.x, ev.y - 20, T.ui.tunnelCollapse, '#b8f29a', 13);
+        break;
+      case 'tunnelHealed':
+        Draw.floatText(ev.x, ev.y - 12, T.ui.tunnelHealed, '#b8f29a', 13);
+        break;
+      case 'stab':
+        Draw.floatText(ev.x, ev.y - 30, T.ui.stab, '#d9b3ff', 15);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 6, r1: 30, color: '#b06cff', lw: 4, life: 0.35, max: 0.35 });
+        Sound.play('stab', 0.2);
+        break;
+      case 'cloud':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.cloud, '#d9b3ff', 15);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 20, r1: ev.r, color: '#7a52c4', lw: 5, life: 0.5, max: 0.5 });
+        Sound.play('cloud', 0.3);
+        break;
+      case 'cellLost':
+        Draw.banner(T.towers[ev.tower].name + (ev.by === 'needle' ? T.ui.lostNeedle : T.ui.lostToxin), '#ff9f8a');
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: 50, color: '#e2574c', lw: 5, life: 0.6, max: 0.6 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: Draw.COLORS[ev.tower], n: 10, spread: 26, size: 4, life: 0.6, max: 0.6 });
+        Sound.play('lost', 0.3);
         break;
       case 'waveEnd':
         Draw.banner(T.ui.waveClear + ' +' + ev.bonus + ' ATP', '#b8f29a');
@@ -174,6 +299,7 @@
     lastTs = ts;
     var g = App.g, ui = App.ui;
     App.time += dt;
+    if (ui.dev && g) g.atp = DEV_ATP; // unlimited ATP
 
     if (g && !ui.paused && !Modals.isOpen()) {
       acc += dt * ui.speed;
@@ -183,6 +309,10 @@
         acc -= STEP;
         for (var i = 0; i < g.events.length; i++) handle(g.events[i]);
         g.events.length = 0;
+        if (resistNotes.length) {
+          Draw.banner(T.ui.resistUp + resistNotes.join(', '), '#ffd166');
+          resistNotes.length = 0;
+        }
         if (Modals.isOpen()) { acc = 0; break; }
       }
       if (guard >= 12) acc = 0;

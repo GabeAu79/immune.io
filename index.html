@@ -14,7 +14,7 @@
       <div id="logo">Cell Tower Defense</div>
       <div class="stat" title="Waves survived">Wave <b id="wave">0</b></div>
       <div class="stat atp" title="ATP: the energy you spend on immune cells">ATP <b id="atp">0</b></div>
-      <div class="stat health" title="Body Health: lost when viruses reach the vital organs">
+      <div class="stat health" title="Body Health: lost when invaders reach the vital organs">
         <span><span class="wide">Body </span>Health</span>
         <span class="bar"><span id="health-fill"></span></span>
         <b id="health">100</b>
@@ -29,7 +29,13 @@
     </div>
 
     <div id="main">
-      <div id="field"><canvas id="canvas"></canvas></div>
+      <div id="field">
+        <canvas id="canvas"></canvas>
+        <div id="dev" class="hidden">
+          <button id="dev-toggle" title="Show or hide the developer tools">DEV</button>
+          <div id="dev-body"></div>
+        </div>
+      </div>
 
       <div id="side">
         <div id="shop">
@@ -44,7 +50,7 @@
             </div>
             <div class="group clinic">
               <h3>Clinic</h3>
-              <div class="grid three" id="clinic"></div>
+              <div class="grid four" id="clinic"></div>
             </div>
           </div>
           <div id="info"></div>
@@ -63,6 +69,7 @@
   <script src="js/data/waves.js"></script>
   <script src="js/data/text.js"></script>
   <script src="js/sim/path.js"></script>
+  <script src="js/sim/tunnels.js"></script>
   <script src="js/sim/enemies.js"></script>
   <script src="js/sim/towers.js"></script>
   <script src="js/sim/adaptive.js"></script>

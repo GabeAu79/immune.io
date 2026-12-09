@@ -37,7 +37,15 @@
       tone(90, 30, 0.6, 'square', 0.1);
       tone(700, 120, 0.25, 'triangle', 0.08);
     },
-    zap: function () { tone(900, 300, 0.12, 'square', 0.04); },
+    pew: function () { tone(520, 900, 0.07, 'triangle', 0.05); tone(560, 980, 0.07, 'triangle', 0.04, 0.06); },
+    snap: function () { tone(1100, 260, 0.09, 'square', 0.04); },
+    lock: function () { tone(880, 0, 0.06, 'square', 0.035); },
+    locked: function () { tone(1320, 0, 0.05, 'square', 0.04); tone(1320, 0, 0.05, 'square', 0.04, 0.08); tone(1760, 0, 0.09, 'square', 0.04, 0.16); },
+    rail: function () {
+      tone(1800, 90, 0.35, 'sawtooth', 0.11);
+      tone(240, 40, 0.45, 'square', 0.09);
+      tone(3200, 600, 0.12, 'triangle', 0.05);
+    },
     burst: function () { tone(140, 50, 0.3, 'sawtooth', 0.1); tone(400, 90, 0.2, 'square', 0.05); },
     clean: function () { tone(660, 0, 0.08, 'sine', 0.07); tone(990, 0, 0.12, 'sine', 0.07, 0.07); },
     leak: function () { tone(130, 70, 0.4, 'sawtooth', 0.12); },
@@ -47,6 +55,11 @@
     nope: function () { tone(170, 130, 0.14, 'square', 0.05); },
     wave: function () { tone(392, 0, 0.12, 'triangle', 0.08); tone(523, 0, 0.2, 'triangle', 0.08, 0.12); },
     lost: function () { tone(300, 80, 0.6, 'sawtooth', 0.1); },
+    rain: function () { for (var i = 0; i < 12; i++) tone(900 + Math.random() * 900, 300, 0.08, 'triangle', 0.035, i * 0.11 + Math.random() * 0.05); },
+    split: function () { tone(420, 640, 0.07, 'sine', 0.05); tone(640, 420, 0.07, 'sine', 0.05, 0.07); },
+    dig: function () { tone(110, 70, 0.3, 'sawtooth', 0.07); tone(150, 90, 0.25, 'square', 0.04, 0.12); },
+    stab: function () { tone(1500, 200, 0.16, 'sawtooth', 0.07); tone(160, 60, 0.3, 'square', 0.06, 0.05); },
+    cloud: function () { tone(220, 90, 0.7, 'sine', 0.09); tone(233, 95, 0.7, 'sine', 0.07); },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0, 0.22, 'triangle', 0.09, i * 0.14); }); }
   };
 

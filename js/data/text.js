@@ -12,20 +12,20 @@
   // ------------------------------------------------------------ defenders
   T.towers = {
     macrophage: {
-      name: 'Macrophage', short: 'Eats viruses',
-      desc: 'Short range. Engulfs one virus at a time (phagocytosis). Collects antigen from what it eats and can slowly present it to helper T-cells.'
+      name: 'Macrophage', short: 'Eats invaders',
+      desc: 'Short range. Engulfs one virus or bacterium at a time (phagocytosis). Collects antigen from what it eats and can slowly present it to helper T-cells. A helper T-cell nearby makes it stronger, which it needs against TB.'
     },
     neutrophil: {
       name: 'Neutrophil', short: 'One big burst',
-      desc: '<b>Single use, cheap.</b> Waits for enemies it recognises, charges the biggest group in range, and bursts into a sticky net that damages and slows everything nearby. Then it is gone: buy another. The net also tears open infected cells, so they burst.'
+      desc: '<b>Single use, cheap.</b> Waits for enemies it recognises, charges the biggest group in range, and bursts into a sticky net that damages and slows everything nearby. Then it is gone: buy another. The net does <b>triple damage to bacteria</b>. It also tears open infected cells, so they burst.'
     },
     nk: {
-      name: 'NK Cell', short: 'Kills infected cells',
-      desc: 'Natural killer cell. Attacks infected cells only, and kills them cleanly so they release no viruses. Cannot hit free viruses.'
+      name: 'NK Cell', short: 'Kills infected cells and bacteria',
+      desc: 'Natural killer cell. Fires granules at infected cells first, then at bacteria. They latch on, then burst. An infected cell dies cleanly, so it releases no viruses. Cannot hit free viruses.'
     },
     dc: {
       name: 'Dendritic Cell', short: 'Presents antigen',
-      desc: 'No attack. Samples antigen from every virus in its large range, even stealth ones, and presents it to helper T-cells. Also extends the range of nearby cells.'
+      desc: 'No attack. Samples antigen from every invader in its large range, even stealth viruses, and presents it to helper T-cells. Dendritic cells in range of each other pass antigen along, so a chain of them can reach a distant helper. Also extends the range of nearby cells.'
     },
     helperT: {
       name: 'Helper T-Cell', short: 'Activates B and killer T',
@@ -33,11 +33,11 @@
     },
     bcell: {
       name: 'B Cell', short: 'Fires antibodies',
-      desc: 'Needs an active helper T-cell in range. Fires fast, long-range antibodies at free viruses of the types it has learned. Antibodies slow and tag viruses so macrophages and neutrophils hit them twice as hard.'
+      desc: 'Needs an active helper T-cell in range. Fires fast, long-range antibodies at free viruses and bacteria of the types it has learned. Antibodies slow and tag them so macrophages and neutrophils hit them twice as hard.'
     },
     killerT: {
-      name: 'Killer T-Cell', short: 'One-shots infected cells',
-      desc: 'Needs an active helper T-cell in range. Slow, but one hit cleanly kills an infected cell of a type it has learned. Cannot hit free viruses.'
+      name: 'Killer T-Cell', short: 'Locks on, one huge shot',
+      desc: 'Needs an active helper T-cell in range. Checks the MHC of each infected cell. If it shows an antigen this cell has learned, it locks on, takes aim, and fires one massive shot that kills cleanly. Also shoots bacteria it has been trained on, at half strength. Cannot hit free viruses.'
     }
   };
 
@@ -50,9 +50,10 @@
     },
     neutrophil: {},
     nk: {
-      damage: { name: 'Deadlier Granules', desc: 'More damage to infected cells.' },
+      damage: { name: 'Deadlier Granules', desc: 'Each granule does more damage.' },
       range: { name: 'Wider Patrol', desc: 'More range.' },
-      speed: { name: 'Quick Kill', desc: 'Attacks more often.' }
+      speed: { name: 'Quick Release', desc: 'Fires more often, and granules fly faster.' },
+      count: { name: 'Extra Granules', desc: 'One more granule in every volley.' }
     },
     dc: {
       range: { name: 'Longer Arms', desc: 'Bigger sampling and presenting range.' },
@@ -71,9 +72,11 @@
       plasma: { name: 'Plasma Cell', desc: 'Becomes a full-time antibody factory: nearly double the firing rate.' }
     },
     killerT: {
-      speed: { name: 'Faster Hunter', desc: 'Attacks more often.' },
+      aim: { name: 'Fast Lock (CD28)', desc: 'Takes aim and locks on faster.' },
       range: { name: 'Wider Patrol', desc: 'More range.' },
-      multi: { name: 'Serial Killer', desc: 'Hits one more infected cell per attack and hurts a syncytium more.' }
+      damage: { name: 'Bigger Payload', desc: 'More perforin and granzymes: the shot does more damage.' },
+      probe: { name: 'Sharper Receptors', desc: 'Checks each cell\'s MHC faster.' },
+      car: { name: 'CAR-T', desc: 'An engineered receptor for hunting cancer cells. Coming with the cancer update.' }
     }
   };
 
@@ -83,17 +86,24 @@
   T.items = {
     vaccine: {
       name: 'Vaccine',
-      desc: 'Between waves only. Pick a virus type: your helper T, B and killer T-cells will recognise it at once for the next 5 waves. Check the next-wave preview to choose well. There is no vaccine for HIV.'
+      desc: 'Between waves only. Pick an invader: your helper T, B and killer T-cells will recognise it at once for the next 5 waves. Check the next-wave preview to choose well. Some invaders, such as HIV, have no vaccine.'
     },
     serum: {
       name: 'Antibody Serum',
-      desc: 'During a wave. Donated antibodies tag, slow and weaken every free virus for 10 seconds. Fast help, but your body learns nothing from it. Does not work on HIV.'
+      desc: 'During a wave. Donated antibodies tag, slow and weaken every free virus and bacterium for 10 seconds. Fast help, but your body learns nothing from it. Does not work on HIV.'
     },
     art: {
       name: 'HIV Medicine (ART)',
       desc: 'During a wave. For 20 seconds HIV cannot harm helper T-cells and HIV-infected cells stop releasing virus. It blocks HIV; it does not cure it.'
     },
-    noHivVaccine: 'No HIV vaccine exists: the virus mutates too fast.'
+    abx: {
+      name: 'Antibiotics',
+      desc: 'During a wave. Medicine rains down for 4 seconds and damages <b>every bacterium</b>. It does <b>nothing to viruses</b> or infected cells. Each species it reaches becomes more <b>resistant</b>, so the next dose does less to it. Resistance fades slowly, wave by wave.'
+    },
+    // why there is no vaccine button for these antigens
+    noVaccineLabel: 'No vaccine:',
+    noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far' },
+    vaccineName: { tb: 'TB (BCG vaccine)' }
   };
 
   // ------------------------------------------------------------ status lines
@@ -109,7 +119,10 @@
     effectorWeak: 'Trained, but no active helper T-cell in range: working at 25%.',
     presenterNone: 'No antigen collected yet.',
     presenterSome: 'Collecting antigen...',
-    presenterReady: 'Presenting antigen.'
+    presenterReady: 'Presenting antigen.',
+    stabbed: 'On the plague\'s needle: paralysed and losing health. Kill the plague to free it.',
+    suppressed: 'In a plague cloud: slower, weaker, and slow to pass on antigen.',
+    hurt: 'Being damaged by Staph toxins.'
   };
 
   T.ui = {
@@ -117,8 +130,17 @@
     waveRunning: 'Wave in progress',
     nextWave: 'Next wave',
     sell: 'Sell',
-    locked: 'Unlocks at wave ',
+    unlocks: 'Unlocks at wave ',
     maxed: 'MAX',
+    soon: 'SOON',
+    devOn: 'Developer mode on: every cell unlocked, unlimited ATP, and a DEV panel on the playfield.',
+    devOff: 'Developer mode off.',
+    devWrong: 'Wrong password.',
+    mhcMatch: 'MHC match!',
+    antigenMatch: 'Antigen match!',
+    noMatch: 'No match',
+    locked: 'CD28 locked!',
+    relayed: 'Antigen passed on!',
     hintPlace: 'Click the tissue to place. Right-click or Esc to cancel.',
     hintPlaceTouch: 'Tap the tissue to place. Tap the shop button again to cancel.',
     hintIdleTouch: 'Pick a cell from the shop, then tap the tissue to place it. Tap a placed cell to upgrade it.',
@@ -129,7 +151,23 @@
     clean: 'Clean kill',
     hivMutated: 'HIV mutated! Training against it is out of date.',
     helperLost: 'Helper T-cell lost to HIV!',
-    waveClear: 'Wave cleared!'
+    waveClear: 'Wave cleared!',
+    abx: 'Antibiotics!',
+    abxNoBacteria: 'Antibiotics do nothing to viruses!',
+    abxActive: 'Antibiotics',
+    resistUp: 'Resistance rising: ',
+    resistance: 'Antibiotic resistance',
+    tunnel: 'Strep is tunnelling through the tissue!',
+    tunnelStart: 'Tunnelling!',
+    tunnelOpen: 'Broke through!',
+    tunnelCollapse: 'Tunnel collapsed',
+    tunnelHealed: 'Tissue healed',
+    divide: 'x2',
+    stab: 'Stabbed!',
+    cloud: 'Suppressed!',
+    lostToxin: ' destroyed by Staph toxins!',
+    lostNeedle: ' killed by the plague!',
+    health: 'Health'
   };
 
   // ------------------------------------------------------------ briefing cards
@@ -209,9 +247,59 @@
     ],
     15: [
       {
-        title: 'Final wave',
+        title: 'Every virus at once',
         art: ['enemy', 'syn_hiv'],
-        body: 'Everything at once. Keep your helper T-cells alive, kill infected cells cleanly, and let antibodies do the tagging. Good luck!'
+        body: 'The last wave of viruses, all together. Keep your helper T-cells alive, kill infected cells cleanly, and let antibodies do the tagging. After this, a different kind of invader arrives.'
+      }
+    ],
+    16: [
+      {
+        title: 'Bacteria',
+        art: ['enemy', 'staph'],
+        body: 'Bacteria are <b>living cells</b>, far bigger and tougher than a virus, and they multiply on their own without infecting your cells. Every innate cell recognises them. Use <b>macrophages</b>, and <b>neutrophils</b>, whose nets do triple damage to bacteria. Because a bacterium is a cell, <b>NK cells</b> attack it too, and so do <b>killer T-cells</b> once they are trained on it. Antibodies from <b>B cells</b> still tag them.'
+      },
+      {
+        title: 'Staph aureus',
+        art: ['enemy', 'staph'],
+        body: 'Golden clusters of <b>Staphylococcus aureus</b>. It releases <b>toxins</b> that damage every immune cell close to it. Your cells now have a <b>health bar</b>: they recover when left alone, but a crowd of Staph can kill them.'
+      },
+      {
+        title: 'Antibiotics',
+        art: ['abx'],
+        body: '<b>Antibiotics</b> are now in the Clinic. A dose rains down and damages every bacterium. It does <b>nothing to viruses</b>. Every species the dose reaches becomes more <b>resistant</b>, so each dose works less well than the last. Save them for when you need them.'
+      }
+    ],
+    17: [
+      {
+        title: 'E. coli',
+        art: ['enemy', 'ecoli'],
+        body: '<b>Escherichia coli</b> divides in two every few seconds: one becomes two, then four, then eight. Deal with it early, before a handful turns into a crowd.'
+      }
+    ],
+    18: [
+      {
+        title: 'Strep',
+        art: ['enemy', 'strep'],
+        body: 'Chains of <b>Streptococcus</b> make enzymes that dissolve the tissue between cells. At a bend in the vessel a Strep may <b>dig a tunnel</b> to a later part of it. Digging is slow, and other invaders can follow. Kill the digger and the tunnel collapses. A finished tunnel <b>heals from the middle</b>, pushing out whatever is inside.'
+      }
+    ],
+    19: [
+      {
+        title: 'Tuberculosis',
+        art: ['enemy', 'tb'],
+        body: '<b>Mycobacterium tuberculosis</b> is slow and very tough. Its <b>waxy coat</b> shrugs off most innate attacks: only a <b>macrophage with an active helper T-cell nearby</b> does full damage. It also becomes <b>resistant to antibiotics faster</b> than anything else.'
+      }
+    ],
+    20: [
+      {
+        title: 'The plague',
+        art: ['enemy', 'plague'],
+        body: '<b>Yersinia pestis</b>, the bacterium behind the Black Death. It carries a <b>needle</b>: now and then it stops, stabs an immune cell and drains it until the cell dies or the plague is killed. A stabbed cell is paralysed. It also leaves a <b>cloud</b> that makes the immune cells inside it slower, weaker and slow to pass on antigen.'
+      },
+      {
+        title: 'Final wave',
+        art: ['enemy', 'tb'],
+        body: 'Viruses and bacteria together, with the plague behind them. Antibodies for free invaders, NK and killer T-cells for infected cells and bacteria, phagocytes and nets for bacteria, and antibiotics when it counts. Good luck!'
       }
     ]
   };
@@ -221,27 +309,27 @@
   T.encyclopedia = [
     {
       group: 'Defenders', title: 'Macrophage', art: ['tower', 'macrophage'],
-      game: 'Engulfs one virus at a time at short range. Each kill adds antigen it can slowly present to a helper T-cell. An active helper T-cell nearby makes it stronger.',
+      game: 'Engulfs one virus or bacterium at a time at short range. Each kill adds antigen it can slowly present to a helper T-cell. An active helper T-cell nearby makes it stronger, and is the only way it can get through TB\'s waxy coat.',
       real: 'Macrophages ("big eaters") live in almost every tissue. They swallow microbes and dead cells by phagocytosis, break them down, and display pieces (antigens) on their surface. Signals from helper T-cells make them far more aggressive.',
       versus: 'Macrophages mostly re-alert T-cells that are already trained. Starting a brand-new adaptive response is mainly the dendritic cell\'s job, which is why the macrophage presents so slowly here.'
     },
     {
       group: 'Defenders', title: 'Neutrophil', art: ['tower', 'neutrophil'],
-      game: 'Single use and cheap. It charges the biggest group of enemies it can recognise and bursts into a net that damages and slows everything in it, recognised or not. The net stays on the vessel for a few seconds. Then the neutrophil is gone and you buy another. Its net tears infected cells open. If its target disappears before it arrives, it walks home and waits again.',
+      game: 'Single use and cheap. It charges the biggest group of enemies it can recognise and bursts into a net that damages and slows everything in it, recognised or not. Bacteria take triple damage. The net stays on the vessel for a few seconds. Then the neutrophil is gone and you buy another. Its net tears infected cells open. If its target disappears before it arrives, it walks home and waits again.',
       real: 'Neutrophils are the most common white blood cell. They live only hours to days, and bone marrow makes about 100 billion a day. One of their weapons is a NET: the cell throws out its own DNA as a sticky web covered in toxic proteins, and dies doing it.',
-      versus: 'Single use is true to life: a neutrophil that throws a NET dies doing it, and the body simply sends more. But neutrophils are mainly bacteria and fungus fighters. They do help against viruses, but less than this game suggests. Their attacks also damage healthy tissue nearby, which the game does not charge you for.'
+      versus: 'Single use is true to life: a neutrophil that throws a NET dies doing it, and the body simply sends more. Neutrophils are mainly bacteria and fungus fighters, which is why the net hits bacteria three times as hard. They do help against viruses, but less than this game suggests. Their attacks also damage healthy tissue nearby, which the game does not charge you for.'
     },
     {
       group: 'Defenders', title: 'NK Cell', art: ['tower', 'nk'],
-      game: 'Attacks infected cells only. Kills them cleanly, so no viruses are released. Needs no training.',
+      game: 'Fires granules at infected cells, and at bacteria when no infected cell is in range. Each granule flies over, latches on and bursts. An infected cell dies cleanly, so no viruses are released. Needs no training. Never attacks free viruses.',
       real: 'Natural killer cells check body cells for signs of trouble, such as stress signals or a missing "self" ID tag (MHC class I) that many viruses try to remove. They inject proteins that make the cell destroy itself neatly (apoptosis), virus and all.',
-      versus: 'Real NK cells never attack free virus particles, and neither do these. They are also helped by antibodies that flag infected cells, which is not in the game.'
+      versus: 'Real NK cells never attack free virus particles, and neither do these. They do not shoot from a distance, though: a real NK cell presses against the infected cell and releases its granules (perforin and granzymes) straight into it. Nothing blows up either. The granules make the cell take itself apart quietly. NK cells are also helped by antibodies that flag infected cells, which is not in the game. <b>Bacteria:</b> the game lets NK cells shoot them because a bacterium is a cell. That is only partly true to life. NK granules do carry a protein (granulysin) that punches holes in bacteria, but a real NK cell mostly fights bacteria in other ways: by killing body cells that bacteria are hiding inside, and by releasing a signal (interferon-gamma) that makes macrophages better killers.'
     },
     {
       group: 'Defenders', title: 'Dendritic Cell', art: ['tower', 'dc'],
-      game: 'Does not attack. Samples antigen from every enemy in range, including stealth viruses. When it has enough, it primes helper T-cells in range. Cells near it get extra range.',
+      game: 'Does not attack. Samples antigen from every enemy in range, including stealth viruses. When it has enough, it primes helper T-cells in range. It also passes that antigen to any dendritic cell in its range, so a chain of them can carry it to a helper T-cell far away. Cells near it get extra range.',
       real: 'Dendritic cells are the messengers between innate and adaptive immunity. They constantly sample their surroundings, then carry antigens to a lymph node and show them to T-cells that have never seen that antigen before.',
-      versus: 'Real dendritic cells travel to a lymph node, and that is where T and B cells are activated. In the game, "being in range" stands in for meeting in the lymph node. The range bonus represents chemical signals called cytokines.'
+      versus: 'Real dendritic cells travel to a lymph node, and that is where T and B cells are activated. In the game, "being in range" stands in for meeting in the lymph node. Passing antigen from one dendritic cell to the next is real too: cells that carry antigen in from the tissue can hand it to dendritic cells that live in the lymph node. The range bonus represents chemical signals called cytokines.'
     },
     {
       group: 'Defenders', title: 'Helper T-Cell', art: ['tower', 'helperT'],
@@ -251,15 +339,15 @@
     },
     {
       group: 'Defenders', title: 'B Cell', art: ['tower', 'bcell'],
-      game: 'Fires antibodies quickly over a long range at free viruses of types it has learned. Antibodies do a little damage, slow the virus, and tag it: tagged viruses take double damage from macrophages and neutrophils, lose their sugar shield, and become visible to them.',
+      game: 'Fires antibodies quickly over a long range at free viruses and bacteria of types it has learned. Antibodies do a little damage, slow the invader, and tag it: tagged invaders take double damage from macrophages and neutrophils, lose their sugar shield, and become visible to them.',
       real: 'Each B cell makes antibodies that fit one antigen. With T-cell help it multiplies and matures into plasma cells, which release thousands of antibodies per second, and memory B cells, which wait for the same invader to return.',
-      versus: 'Antibodies do not destroy viruses. They block them from entering cells (neutralisation) and flag them for phagocytes (opsonisation). They cannot get inside an infected cell, so the B cell ignores infected cells. Antibodies are really made by plasma cells, which is the name of the top upgrade.'
+      versus: 'Antibodies do not destroy viruses or bacteria. They block viruses from entering cells (neutralisation), clump bacteria together, and flag both for phagocytes (opsonisation). They cannot get inside an infected cell, so the B cell ignores infected cells. Antibodies are really made by plasma cells, which is the name of the top upgrade.'
     },
     {
       group: 'Defenders', title: 'Killer T-Cell', art: ['tower', 'killerT'],
-      game: 'Slow, but one hit cleanly kills an infected cell of a type it has learned. Ignores free viruses.',
-      real: 'Killer T-cells (cytotoxic or CD8 T-cells) check the fragments that every body cell displays on its surface. If a cell shows viral fragments, the killer T-cell makes it self-destruct neatly, before it can release new viruses.',
-      versus: 'One killer T-cell really can kill many infected cells in a row. The "one shot" is fair. The wait before each attack stands in for the time it takes to find the next target.'
+      game: 'Works in three steps. <b>MHC check:</b> it scans an infected cell in range. If the cell shows an antigen it has learned, it locks on; if not, it moves on. <b>CD28 lock:</b> it takes aim along a laser sight while the crosshair closes in. <b>Shot:</b> one massive hit that kills cleanly. When no infected cell is in range it shoots bacteria of species it has learned, for half damage. Ignores free viruses.',
+      real: 'Every body cell displays fragments of the proteins it is making on MHC class I molecules. Killer T-cells (cytotoxic or CD8 T-cells) read them with their T-cell receptor. If a cell shows viral fragments that match, the killer T-cell makes it self-destruct neatly, before it can release new viruses.',
+      versus: 'The two-step lock is real, but it happens earlier than the game shows. To be switched on for the first time, a killer T-cell needs two signals: its receptor matching the antigen on MHC, and its CD28 gripping B7-1 or B7-2 on a dendritic cell. Once trained, it kills on the MHC match alone, because ordinary infected cells do not carry B7. The game moves the CD28 step to the moment of the kill so you can see it happen. There is no laser either: the cell presses against its target and releases perforin and granzymes, just as an NK cell does. One killer T-cell really can kill many infected cells in a row. <b>Bacteria:</b> the game lets a trained killer T-cell shoot them. In reality a killer T-cell can only recognise antigen shown on a body cell\'s MHC, and a free bacterium has no MHC, so it cannot target one directly. It helps against bacteria that hide inside your cells, such as TB, by killing the cell they are hiding in. Its granules do contain granulysin, which can then kill the bacteria inside.'
     },
     {
       group: 'Invaders', title: 'Common virus', art: ['enemy', 'common'],
@@ -298,6 +386,48 @@
       versus: 'A real syncytium stays in the tissue where it formed.'
     },
     {
+      group: 'Invaders', title: 'Staph aureus', art: ['enemy', 'staph'],
+      game: 'A tough bacterium that every innate cell recognises. Its toxins take health from every immune cell close to it. Cells recover when left alone, but several Staph together can kill them.',
+      real: 'Staphylococcus aureus grows in clusters like bunches of grapes; "aureus" means golden. About one person in three carries it harmlessly on the skin or in the nose. Through a cut it can cause boils and wound infections, and in the blood it is life-threatening. It makes toxins that punch holes in cells, including leukocidins that kill white blood cells, and enzymes that break down tissue. MRSA is a strain that resists many common antibiotics.',
+      versus: 'The damage to immune cells comes mostly from the toxins. The enzymes (exoenzymes) mainly digest tissue and blood clots so the bacteria can spread. Real bacteria also do not travel down a vessel in single file, and they multiply as they go.'
+    },
+    {
+      group: 'Invaders', title: 'E. coli', art: ['enemy', 'ecoli'],
+      game: 'Divides in two every few seconds, up to three times: one can become eight. The copies are worth little ATP, so letting it multiply does not pay.',
+      real: 'Escherichia coli is a rod-shaped bacterium. Most strains live harmlessly in your gut and even make vitamin K. A few strains cause food poisoning or urinary infections. Bacteria reproduce by binary fission: the cell copies its DNA and splits. In ideal conditions E. coli does this about every 20 minutes, so one cell could become millions in a few hours.',
+      versus: 'Every bacterium divides, not only E. coli. Staph takes about half an hour. TB takes most of a day, which is one reason it is so slow to treat.'
+    },
+    {
+      group: 'Invaders', title: 'Strep', art: ['enemy', 'strep'],
+      game: 'At two weak spots in the vessel wall, a Strep may leave the vessel and dig a shortcut through the tissue. Digging is slow. Other viruses and bacteria that reach the mouth of the tunnel may follow. If no Strep is left at the front, the tunnel collapses. A finished tunnel stays open for a few seconds, then heals from the middle and pushes out whatever is inside.',
+      real: 'Streptococcus pyogenes (Group A strep) grows in chains. It causes strep throat and scarlet fever, and rarely a fast-spreading infection of deep tissue ("flesh-eating disease"). It spreads using enzymes: hyaluronidase dissolves the glue between cells, streptokinase dissolves blood clots, and DNases cut through the nets that neutrophils throw.',
+      versus: 'Strep does not dig neat tunnels. It spreads along the layers of tissue it dissolves, and the damage takes weeks to heal, not seconds. One true oddity is in the game: after 80 years of use, Group A strep has still not become resistant to penicillin, so its resistance rises the slowest.'
+    },
+    {
+      group: 'Invaders', title: 'Tuberculosis', art: ['enemy', 'tb'],
+      game: 'Slow and very tough. Its waxy coat cuts damage from innate cells (macrophages, neutrophil nets and NK cells) to 40%, unless the attacker is a macrophage with an active helper T-cell in range. A trained killer T-cell does full damage. Its antibiotic resistance rises faster than any other species. It is the one bacterium you can vaccinate against.',
+      real: 'Mycobacterium tuberculosis spreads through the air and usually infects the lungs. Macrophages swallow it, but its waxy wall (mycolic acid) and its tricks stop them digesting it, so it lives inside them. Helper T-cells release a signal (interferon-gamma) that switches macrophages into a state that can kill it. About a quarter of the world carries a silent infection held in check this way. Treatment takes several antibiotics for months, and stopping early breeds drug-resistant TB.',
+      versus: 'In the game TB is a free bacterium; in reality it hides inside your own macrophages. This is also why HIV and TB are so deadly together: losing helper T-cells means losing the signal that keeps TB under control. Try it: without a helper T-cell near your macrophages, TB is far harder to stop. The BCG vaccine protects young children well and adults less reliably.'
+    },
+    {
+      group: 'Invaders', title: 'Plague', art: ['enemy', 'plague'],
+      game: 'The boss of the bacteria. <b>Needle:</b> now and then it stops and stabs an immune cell in reach. The cell is paralysed and loses health until it dies, you sell it, or the plague is killed. <b>Cloud:</b> every few seconds it leaves a cloud. Immune cells inside it act more slowly, do less damage, and sample and present antigen more slowly.',
+      real: 'Yersinia pestis is carried by fleas on rodents. From a flea bite it travels to the nearest lymph node and multiplies there, making a painful swelling called a bubo: hence "bubonic" plague. In the 1300s the Black Death killed a third or more of Europe. The bacterium really has a needle: a molecular syringe (a type III secretion system) that injects proteins called Yops into macrophages, neutrophils and dendritic cells. Yops stop the cell from swallowing anything, cut its alarm signals, and can kill it. Plague still occurs today, and antibiotics cure it if given early.',
+      versus: 'The needle is far too small to see and only works when the bacterium is touching the cell. There is no cloud: the same injected proteins, and one released at the needle tip, are what quieten the immune response around the bacteria. The game splits that into two attacks so you can see both effects.'
+    },
+    {
+      group: 'Big ideas', title: 'Bacteria vs. viruses', art: ['enemy', 'ecoli'],
+      game: 'Viruses are small and weak but make infected cells, which need NK cells and killer T-cells. Bacteria are big and tough and never make infected cells. Macrophages, neutrophil nets, antibodies and antibiotics work on them, and because a bacterium is a cell, so do NK cells and trained killer T-cells. Nothing that kills cells can touch a free virus.',
+      real: 'A bacterium is a complete living cell with its own machinery: it feeds, grows and divides by itself. A virus is a package of genetic material that can only copy itself inside a host cell. That is why the tools differ. Killer T-cells and NK cells work by destroying infected host cells, which matters most for viruses. Phagocytes that swallow whole microbes matter most for bacteria. Antibodies help against both.',
+      versus: 'In the game NK cells and killer T-cells shoot bacteria directly. In real life that is the exception, not the rule: these cells recognise <b>your own</b> cells in trouble, and a free bacterium carries none of the ID tags (MHC) they read. They matter most for bacteria that live inside host cells, such as TB. And most bacteria in and on your body are harmless or useful.'
+    },
+    {
+      group: 'Big ideas', title: 'Antibiotics and resistance', art: ['abx'],
+      game: 'A dose damages every bacterium on the field and nothing else. Each species the dose reaches gains resistance, so the next dose does less to it: TB gains it fastest, Strep slowest. Every species loses a little resistance at the end of each wave.',
+      real: 'Antibiotics attack parts that bacteria have and human cells do not, such as the bacterial cell wall or bacterial ribosomes. Viruses have neither, so antibiotics do nothing to them: they cannot treat a cold or the flu. Resistance is evolution by natural selection. In any large population a few bacteria carry a mutation or a borrowed gene that lets them survive the drug. The dose kills the rest, and the survivors multiply.',
+      versus: 'Real resistance does not rise by a fixed amount per dose and then fade in minutes. It appears when survivors are selected, especially when a course is stopped early, it can last for years, and resistant bacteria spread from person to person. Real antibiotics also differ in which species they kill, and they kill helpful gut bacteria too.'
+    },
+    {
       group: 'Big ideas', title: 'Innate vs. adaptive', art: ['tower', 'dc'],
       game: 'Innate cells work from wave 1 and need no training, but some viruses fool them. Adaptive cells need a chain and time, but can target anything they have learned.',
       real: 'Innate immunity is fast (minutes to hours) and general: it recognises broad patterns shared by many microbes. Adaptive immunity is slow the first time (days) but specific: each T or B cell recognises one antigen, and the body keeps memory cells afterwards.',
@@ -305,19 +435,19 @@
     },
     {
       group: 'Big ideas', title: 'Antigens and memory', art: ['antigens'],
-      game: 'Each virus family has its own coloured antigen. Coloured dots under an adaptive cell show which antigens it has learned. Learned antigens stay learned, except HIV.',
+      game: 'Each virus family and each bacterial species has its own coloured antigen. Coloured dots under an adaptive cell show which antigens it has learned. Learned antigens stay learned, except HIV.',
       real: 'An antigen is any molecule the adaptive immune system can recognise, such as a viral spike protein. After an infection, memory T and B cells for that antigen can last for decades and respond much faster the second time.',
       versus: 'Real memory is not always permanent, and viruses such as influenza change their antigens over time, which is why you can catch the flu again.'
     },
     {
       group: 'Big ideas', title: 'Vaccine, serum and medicine', art: ['vaccine'],
-      game: 'Vaccine: before a wave, trains your cells against one virus type for 5 waves. Serum: during a wave, 10 seconds of donated antibodies. ART: pauses HIV for 20 seconds.',
+      game: 'Vaccine: before a wave, trains your cells against one invader for 5 waves. Serum: during a wave, 10 seconds of donated antibodies. ART: pauses HIV for 20 seconds. Antibiotics have their own entry.',
       real: 'A vaccine shows the immune system a harmless antigen so it builds its own memory (active immunity). Donated or lab-made antibodies protect straight away but fade within weeks (passive immunity); babies get this from their mothers. Antiviral drugs do not involve the immune system: they block the virus directly.',
       versus: 'Real vaccine protection usually lasts years, with boosters for some diseases. In the game it wears off after 5 waves unless your cells also meet the real virus.'
     },
     {
       group: 'Big ideas', title: 'Fever and inflammation', art: ['fever'],
-      game: 'Viruses that reach the end are burned off, and you lose Body Health.',
+      game: 'Invaders that reach the end are burned off, and you lose Body Health.',
       real: 'Immune cells release cytokines that raise body temperature and bring more blood and cells to the area. This slows viruses and speeds up immune cells. Too much of it damages the body\'s own tissue; a runaway response is called a cytokine storm.',
       versus: 'Fever and inflammation are part of the innate response from the start of an infection, not a last resort at the end of the line.'
     },
@@ -333,15 +463,17 @@
   T.report = {
     titleWin: 'Immune Report Card',
     titleLose: 'The body was overwhelmed',
-    loseBody: 'Too much fever and inflammation. Look at where viruses got through, and try again.',
+    loseBody: 'Too much fever and inflammation. Look at what got through, and try again.',
     ranks: [[90, 'Peak health: barely a sniffle'], [60, 'Recovered well'], [30, 'A rough few weeks in bed'], [0, 'Survived... just']],
     recap: [
       '<b>Innate</b> cells act at once and recognise general danger patterns (PAMPs).',
       '<b>Adaptive</b> cells need antigen presentation and time, but are specific and remember.',
       'The chain: <b>dendritic cell → helper T-cell → B cells and killer T-cells</b>.',
-      '<b>Antibodies</b> deal with free viruses. <b>Killer T-cells and NK cells</b> deal with infected cells.',
+      '<b>Antibodies</b> deal with free viruses. <b>Killer T-cells and NK cells</b> deal with infected cells (and, in this game, bacteria).',
       '<b>HIV</b> is dangerous because it destroys helper T-cells, the coordinators.',
-      'A <b>vaccine</b> trains the body in advance. <b>Serum</b> is borrowed, short-lived protection.'
+      'A <b>vaccine</b> trains the body in advance. <b>Serum</b> is borrowed, short-lived protection.',
+      '<b>Bacteria</b> are living cells: phagocytes, nets and antibodies stop them, not killer T-cells.',
+      '<b>Antibiotics</b> kill bacteria, never viruses, and every dose selects for <b>resistance</b>.'
     ]
   };
 })();
