@@ -26,13 +26,16 @@
     /* 17 */ { hp: 2.8, g: [['ecoli', 12, 1.8, 0], ['stealth', 16, 0.7, 3], ['staph', 10, 1.2, 12], ['cell_common', 2, 6, 10], ['ecoli', 10, 1.3, 24]] },
     /* 18 */ { hp: 2.9, g: [['strep', 10, 1.6, 0], ['commonTough', 12, 1, 4], ['ecoli', 10, 1.8, 10], ['cell_stealth', 2, 6, 14], ['strep', 8, 1.2, 22], ['staph', 8, 1.2, 28]] },
     /* 19 */ { hp: 3.0, g: [['tb', 5, 5, 0], ['hiv', 14, 0.9, 4], ['staph', 12, 1.1, 8], ['cell_hiv', 2, 7, 12], ['strep', 6, 1.5, 18], ['tb', 4, 5, 24]] },
-    /* 20 */ { hp: 3.2, g: [['commonFast', 24, 0.35, 0], ['staph', 12, 1, 3], ['ecoli', 10, 1.5, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['tb', 4, 4, 18], ['stealth', 18, 0.7, 22], ['plague', 1, 0, 26]] }
+    /* 20 */ { hp: 3.2, g: [['commonFast', 24, 0.35, 0], ['staph', 12, 1, 3], ['ecoli', 10, 1.5, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['tb', 4, 4, 18], ['stealth', 18, 0.7, 22], ['plague', 1, 0, 26]] },
+    // Parasites: the worm, with Strep and Staph alongside so the eosinophil's repairs and healing matter.
+    /* 21 */ { hp: 3.3, g: [['common', 20, 0.5, 0], ['worm', 1, 0, 5], ['strep', 8, 1.5, 8], ['stealth', 14, 0.8, 14], ['staph', 10, 1.2, 20], ['cell_common', 2, 6, 24]] },
+    /* 22 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] }
   ];
 
   // Rough "cost" of each enemy when the Freeplay generator spends its budget.
   var COST = {
     common: 1, commonFast: 1.2, commonTough: 3, cloaked: 2.5, stealth: 3, hiv: 4,
-    staph: 8, ecoli: 7, strep: 8, tb: 24, plague: 95,
+    staph: 8, ecoli: 7, strep: 8, tb: 24, plague: 95, worm: 110,
     cell_common: 14, cell_cloaked: 16, cell_stealth: 18, cell_hiv: 20,
     syn_common: 70, syn_stealth: 80, syn_hiv: 90
   };
@@ -46,6 +49,7 @@
     if (level >= 9) pool.push('hiv', 'hiv', 'cell_hiv');
     if (level >= 11) pool.push('syn_common', 'syn_stealth');
     if (level >= 14) pool.push('syn_hiv', 'plague');
+    if (level >= 16) pool.push('worm');
     var budget = 40 + level * level * 1.5;
     var hp = 1 + 0.12 * (level - 1);
     if (level > 16) hp *= Math.pow(1.06, level - 16);

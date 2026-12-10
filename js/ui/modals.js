@@ -43,7 +43,7 @@
     // every cell and every invader, drifting past in a loop. The strip holds the
     // line-up twice, so sliding it left by half its width loops without a jump.
     var lineup = CTD.TOWER_ORDER.map(function (t) { return ['tower', t]; }).concat(
-      ['common', 'cloaked', 'stealth', 'hiv', 'cell_common', 'staph', 'ecoli', 'strep', 'tb', 'plague'].map(function (e) { return ['enemy', e]; }));
+      ['common', 'cloaked', 'stealth', 'hiv', 'cell_common', 'staph', 'ecoli', 'strep', 'tb', 'plague', 'worm'].map(function (e) { return ['enemy', e]; }));
     var once = lineup.map(function (a) { return artTag(a, 54); }).join('');
     var cast = '<div class="strip">' + once + '<span class="again" aria-hidden="true">' + once + '</span></div>';
     var card = open(
@@ -51,7 +51,7 @@
       '<div class="cast">' + cast + '</div>' +
       '<p class="tagline">' + T.tagline + '</p>' +
       '<div class="mode">' +
-      '<div><button class="btn" data-act="class">Class Mode</button><small>' + CTD.RULES.classWaves + ' waves, about 30 minutes: viruses first, then bacteria. Introduces one idea at a time. Start here.</small></div>' +
+      '<div><button class="btn" data-act="class">Class Mode</button><small>' + CTD.RULES.classWaves + ' waves, about 35 minutes: viruses, then bacteria, then a parasite. Introduces one idea at a time. Start here.</small></div>' +
       '<div><button class="btn" data-act="freeplay">Freeplay</button><small>Endless random waves with every cell unlocked. For when you have finished Class Mode.</small></div>' +
       '</div>' +
       '<div class="btn-row">' +
@@ -210,6 +210,8 @@
       row('Helper T-cells lost to HIV', s.helpersLost) +
       (g.wave >= CTD.RULES.bacteriaWave || s.abxDoses || s.cellsLost ?
         row('Cells lost to bacteria', s.cellsLost) + row('Antibiotic doses used', s.abxDoses) : '') +
+      (g.wave >= CTD.RULES.parasiteWave || s.rockets || s.mastBursts ?
+        row('Mast cells used / rockets landed', (s.mastBursts || 0) + ' / ' + (s.rockets || 0)) : '') +
       row('Antigens learned', dots(CTD.ANTIGEN_ORDER.filter(function (a) { return s.learned[a]; }))) +
       row('Got through', leakText) +
       '</table></div><div><table>' + '<tr><td colspan="2"><b>Stopped by</b></td></tr>' + kills + '</table></div></div>' +

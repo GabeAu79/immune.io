@@ -121,7 +121,11 @@
     var g = App.g, A = ev.antigen ? CTD.ANTIGENS[ev.antigen] : null;
     switch (ev.type) {
       case 'pop':
-        if (ev.big) Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 10, spread: 22, size: 4, life: 0.45, max: 0.45 });
+        if (ev.huge) {
+          Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 26, spread: 60, size: 6, life: 0.9, max: 0.9 });
+          Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 70, color: A.color, lw: 6, life: 0.6, max: 0.6 });
+          Draw.banner(T.ui.wormDead, '#b8f29a');
+        } else if (ev.big) Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 10, spread: 22, size: 4, life: 0.45, max: 0.45 });
         else Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, life: 0.3, max: 0.3 });
         if (ev.reward > 1) Draw.floatText(ev.x, ev.y - 8, '+' + ev.reward, '#ffe08a', 11);
         Sound.play('pop', 0.04);
@@ -188,8 +192,8 @@
         Draw.fx({ kind: 'antibody', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, life: 0.12, max: 0.12 });
         break;
       case 'net':
-        // the neutrophil's one big moment
-        Draw.shake(7);
+        // the neutrophil's one big moment (a squad's nets land one after another: go easy)
+        Draw.shake(ev.squad ? 3 : 7);
         Draw.fx({ kind: 'net', x: ev.x, y: ev.y, r: ev.r, life: ev.time, max: ev.time });
         Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: ev.r, life: 0.22, max: 0.22 });
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: ev.r * 1.15, color: '#ffffff', lw: 7, life: 0.35, max: 0.35 });
@@ -198,11 +202,58 @@
         Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: Draw.COLORS.neutrophil, n: 14, spread: ev.r * 1.1, size: 4.5, life: 0.7, max: 0.7 });
         Draw.fx({ kind: 'pop', x: ev.x + 1, y: ev.y, color: '#7b5bb5', n: 9, spread: ev.r * 0.8, size: 3.5, life: 0.6, max: 0.6 });
         Draw.fx({ kind: 'ghost', x: ev.x, y: ev.y, life: 2.2, max: 2.2 });
-        Draw.floatText(ev.x, ev.y - 26, BOOMS[Math.floor(Math.random() * BOOMS.length)], '#fff27a', 24);
+        if (!ev.squad) Draw.floatText(ev.x, ev.y - 26, BOOMS[Math.floor(Math.random() * BOOMS.length)], '#fff27a', 24);
         Sound.play('boom', 0.05);
         break;
       case 'shed':
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 6, r1: 16, color: '#fff', lw: 2, life: 0.25, max: 0.25 });
+        break;
+      case 'degranulate':
+        // the mast cell empties its granules
+        Draw.shake(5);
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: ev.r, color: '#e9c8ff', alpha: 0.7, life: 0.22, max: 0.22 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: ev.r * 1.1, color: '#ffffff', lw: 6, life: 0.35, max: 0.35 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: ev.r * 1.5, color: '#b06cff', lw: 4, life: 0.55, max: 0.55 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#6b3fa0', n: 22, spread: ev.r * 1.05, size: 3.6, life: 0.75, max: 0.75 });
+        Draw.fx({ kind: 'pop', x: ev.x + 1, y: ev.y, color: Draw.COLORS.mast, n: 10, spread: ev.r * 0.7, size: 4.5, life: 0.6, max: 0.6 });
+        Draw.floatText(ev.x, ev.y - 26, T.ui.squadCall, '#e9c8ff', 15);
+        Sound.play('boom', 0.05);
+        Sound.play('call', 0.2);
+        break;
+      case 'squadArrive':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: 20, color: '#ffffff', lw: 3, life: 0.25, max: 0.25 });
+        Sound.play('charge', 0.1);
+        break;
+      case 'marked':
+        Draw.floatText(ev.x, ev.y - 16, T.ui.marked, '#ffb020', 16);
+        Sound.play('lock', 0.1);
+        break;
+      case 'toss':
+        Sound.play('toss', 0.08);
+        break;
+      case 'granuleHit':
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: 9, color: '#ffb199', alpha: 0.7, life: 0.12, max: 0.12 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 3, r1: 15, color: '#e2553d', lw: 3, life: 0.25, max: 0.25 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#e2553d', n: 6, spread: 12, size: 2.4, life: 0.3, max: 0.3 });
+        Sound.play('snap', 0.05);
+        break;
+      case 'rocketArm':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.rocketArm, '#ffb020', 13);
+        Sound.play('lock', 0.1);
+        break;
+      case 'rocketLaunch':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y - 16, r0: 4, r1: 26, color: '#ffb020', lw: 4, life: 0.3, max: 0.3 });
+        Sound.play('whoosh', 0.1);
+        break;
+      case 'rocketHit':
+        Draw.shake(8);
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: ev.r * 1.3, color: '#ffd9a0', alpha: 0.85, life: 0.25, max: 0.25 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: ev.r * 1.5, color: '#ffffff', lw: 7, life: 0.35, max: 0.35 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: ev.r * 2.2, color: '#ff7a3c', lw: 5, life: 0.6, max: 0.6 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#e2553d', n: 18, spread: ev.r * 1.5, size: 4.2, life: 0.7, max: 0.7 });
+        Draw.fx({ kind: 'pop', x: ev.x + 1, y: ev.y, color: '#ffb020', n: 10, spread: ev.r, size: 3.4, life: 0.55, max: 0.55 });
+        Draw.floatText(ev.x, ev.y - 30, T.ui.rocketHit, '#fff27a', 22);
+        Sound.play('boom', 0.05);
         break;
       case 'leak':
         Draw.fever();
@@ -407,7 +458,7 @@
     } else if (ev.key === ' ') {
       ev.preventDefault();
       if (g.inWave) App.ui.paused = !App.ui.paused; else App.startWave();
-    } else if (ev.key >= '1' && ev.key <= '7') {
+    } else if (ev.key >= '1' && ev.key <= '9') {
       var type = CTD.TOWER_ORDER[+ev.key - 1];
       if (Game.unlocked(g, type)) App.setPlacing(App.ui.placing === type ? null : type);
     }

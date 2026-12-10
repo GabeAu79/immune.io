@@ -28,7 +28,7 @@
       var b = document.createElement('button');
       b.className = 'shop-btn';
       b.innerHTML = '<canvas></canvas><span><span class="name">' + T.towers[type].name.replace('T-Cell', '<span class="nb">T-Cell</span>') + '</span><span class="cost"></span></span>';
-      CTD.Draw.icon(b.querySelector('canvas'), ['tower', type], 40);
+      CTD.Draw.icon(b.querySelector('canvas'), ['tower', type], 36);
       b.addEventListener('click', function () {
         CTD.Sound.unlock();
         if (!CTD.Game.unlocked(App.g, type)) { CTD.Sound.play('nope'); return; }
@@ -203,7 +203,7 @@
       if (sig === info.sig) return;
       html = '<div class="title">' + tx.name + '<span class="tag ' + def.arm + '">' + T.arm[def.arm] + '</span></div>' +
         '<div>' + tx.desc + '</div>' +
-        (CTD.Game.unlocked(g, type) ? '' : '<div class="hint"><b>' + T.ui.unlocks + R.adaptiveUnlockWave + '.</b></div>') +
+        (CTD.Game.unlocked(g, type) ? '' : '<div class="hint"><b>' + T.ui.unlocks + CTD.Game.unlockWave(type) + '.</b></div>') +
         (ui.placing ? '<div class="hint">' + (ui.touch ? T.ui.hintPlaceTouch : T.ui.hintPlace) + '</div>' : '');
     } else if (info.mode === 'item') {
       sig = 'item' + info.key + (info.key === 'abx' ? resistSig(g) : '');
@@ -211,10 +211,12 @@
       html = '<div class="title">' + T.items[info.key].name + '</div><div>' + T.items[info.key].desc + '</div>' +
         (info.key === 'abx' ? resistHtml(g, true) : '');
     } else if (info.mode === 'vaccine') {
-      sig = 'vac' + g.atp + g.wave + JSON.stringify(g.vaccine) + CTD.Game.abxUnlocked(g);
+      sig = 'vac' + g.atp + g.wave + JSON.stringify(g.vaccine) + CTD.Game.abxUnlocked(g) + CTD.Game.parasitesUnlocked(g);
       if (sig === info.sig) return;
-      // bacteria are not listed until they have arrived
-      var known = CTD.ANTIGEN_ORDER.filter(function (a) { return !CTD.ANTIGENS[a].bacteria || CTD.Game.abxUnlocked(g); });
+      // bacteria and parasites are not listed until they have arrived
+      var known = CTD.ANTIGEN_ORDER.filter(function (a) {
+        return CTD.ANTIGENS[a].bacteria ? CTD.Game.abxUnlocked(g) : CTD.ANTIGENS[a].parasite ? CTD.Game.parasitesUnlocked(g) : true;
+      });
       html = '<div class="title">Vaccinate against... <span class="tag adaptive">' + R.vaccineCost + ' ATP</span></div><div class="picks">' +
         known.filter(function (a) { return !CTD.ANTIGENS[a].noVaccine; }).map(function (a) {
           var A = CTD.ANTIGENS[a];
@@ -286,6 +288,12 @@
       html += '<div class="cd4">' + T.ui.health + ' <span class="bar"><span style="width:' + Math.max(0, (t.hp / t.maxHp) * 100) + '%;background:' +
         (t.hp > t.maxHp * 0.5 ? '#6cc04a' : t.hp > t.maxHp * 0.25 ? '#f0b429' : '#e2574c') + '"></span></span>' + Math.max(0, Math.ceil(t.hp)) + '</div>';
     }
+    if (t.healing) html += '<div class="status active">' + T.status.healing + '</div>';
+    if (t.type === 'eosinophil') {
+      if (t.job) html += '<div class="status priming">' + T.status.eosRocket + ' ' + Math.round(Math.min(1, t.job.t / t.s.armTime) * 100) + '%</div>';
+      html += '<div class="dots">' + T.status.eosGranules + '<b>' + t.granules + ' / ' + Math.round(t.s.stock) + '</b>' + (t.s.heal ? '' : ' &nbsp; ' + T.status.eosNoHeal) + '</div>';
+    }
+    if (t.plasmaBoost > 0) html += '<div class="status active">' + T.status.plasmaBoost + ' +' + Math.round(t.plasmaBoost * 100) + '%</div>';
     var st = CTD.Adaptive.status(g, t);
     if (st) {
       html += '<div class="status ' + st.state + '">' + st.text +
@@ -325,7 +333,7 @@
     html += '</div>';
     setDyn(el, 'ups', html);
     html = '<button class="more" data-act="book">Learn more</button>' +
-      (t.def.stats.damage || t.type === 'killerT' ? '<span>Stopped: <b>' + t.kills + '</b></span>' : '') +
+      (t.def.stats.damage || t.type === 'killerT' || t.type === 'eosinophil' ? '<span>Stopped: <b>' + t.kills + '</b></span>' : '') +
       '<button class="sell" data-act="sell">' + T.ui.sell + ' +' + CTD.Game.sellValue(t) + '</button>';
     setDyn(el, 'foot', html);
   }
@@ -359,7 +367,7 @@
       b.classList.toggle('locked', !unlocked);
       b.classList.toggle('poor', unlocked && g.atp < def.cost);
       b.classList.toggle('selected', ui.placing === type);
-      var cost = unlocked ? def.cost + ' ATP' : 'Wave ' + R.adaptiveUnlockWave;
+      var cost = unlocked ? def.cost + ' ATP' : 'Wave ' + CTD.Game.unlockWave(type);
       var c = b.querySelector('.cost');
       if (c.textContent !== cost) c.textContent = cost;
     });

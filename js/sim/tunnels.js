@@ -12,6 +12,9 @@
 //              Anything inside is pushed out of whichever end is nearer.
 //   collapse : an unfinished tunnel closing from the front back to its mouth.
 //
+// An eosinophil within reach of a tunnel repairs the tissue: digging is slower and
+// every kind of closing is faster (tn.fix, from Towers.repair).
+//
 // A pathogen in a tunnel has e.tunnel (the tunnel) and e.ts (pixels along it).
 (function () {
   'use strict';
@@ -103,7 +106,7 @@
       tn = {
         id: g.nextId++, site: s.id, dA: s.dA, dB: s.dB, ax: s.ax, ay: s.ay, bx: s.bx, by: s.by, len: s.len,
         ang: Math.atan2(s.by - s.ay, s.bx - s.ax),
-        state: 'dig', dug: 0, digSpeed: dig.digSpeed, diggers: 1, idle: 0, t: 0, heal: 0, queue: 0, dead: false
+        state: 'dig', dug: 0, digSpeed: dig.digSpeed, diggers: 1, idle: 0, t: 0, heal: 0, queue: 0, fix: 1, dead: false
       };
       g.tunnels.push(tn);
       g.stats.tunnels = (g.stats.tunnels || 0) + 1;
@@ -149,10 +152,12 @@
     for (var i = 0; i < g.tunnels.length; i++) {
       var tn = g.tunnels[i];
       if (tn.dead) { gone = true; continue; } // everyone has been let out by now
+      // an eosinophil in reach repairs the tissue: slower digging, faster closing
+      var fix = tn.fix = CTD.Towers.repair(g, tn);
       if (tn.state === 'dig') {
         if (tn.diggers > 0) {
           tn.idle = 0;
-          tn.dug += tn.digSpeed * dt;
+          tn.dug += (tn.digSpeed / fix) * dt;
           if (tn.dug >= tn.len) {
             tn.dug = tn.len;
             tn.state = 'open';
@@ -167,16 +172,16 @@
           }
         }
       } else if (tn.state === 'open') {
-        tn.t -= dt;
+        tn.t -= dt * fix;
         if (tn.t <= 0) tn.state = 'heal';
       } else if (tn.state === 'heal') {
-        tn.heal += R.tunnelHeal * dt;
+        tn.heal += R.tunnelHeal * fix * dt;
         if (tn.heal >= tn.len / 2) {
           tn.dead = true;
           g.events.push({ type: 'tunnelHealed', x: (tn.ax + tn.bx) / 2, y: (tn.ay + tn.by) / 2 });
         }
       } else {
-        tn.dug -= R.tunnelHeal * 2 * dt;
+        tn.dug -= R.tunnelHeal * 2 * fix * dt;
         if (tn.dug <= 0) { tn.dug = 0; tn.dead = true; }
       }
       tn.diggers = 0;

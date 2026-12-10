@@ -23,7 +23,8 @@
       tunnel: null, ts: 0, // inside a Strep tunnel: which one, and how far along it
       gen: 0, divT: 0, // E. coli: divisions so far, and seconds until the next
       stab: null, stabT: 1, // plague: the immune cell on its needle; seconds to its next try
-      cloudT: def.cloud ? def.cloud.first : 0 // plague: seconds until its next cloud
+      cloudT: def.cloud ? def.cloud.first : 0, // plague: seconds until its next cloud
+      marked: false, claim: null // parasite: marked by a mast cell; the eosinophil building a rocket for it
     };
     if (def.divide) e.divT = def.divide.every * (0.6 + 0.8 * g.rng());
     CTD.Path.posAt(g.path, e.d, e);
@@ -39,10 +40,13 @@
     e.slowT = Math.max(e.slowT, time);
   };
 
-  // src = { kind: 'innate' | 'antibody' | 'cyto' | 'serum' | 'abx', tower }
+  // src = { kind: 'innate' | 'antibody' | 'cyto' | 'serum' | 'abx', tower, parasite }
+  //   parasite: true for the attacks made for parasites (mast cells, their neutrophil
+  //   squads, eosinophil granules and rockets), which get through a worm's hide.
   Enemies.damage = function (g, e, amount, src) {
     if (e.dead) return;
     if (src.tower && src.tower.sup) amount *= src.tower.sup.damage; // inside a plague cloud
+    if (e.def.armor && !src.parasite) amount *= e.def.armor;
     // TB's waxy coat blunts every innate attack (NK granules included). A macrophage
     // switched on by a helper T-cell gets through it, and so does a trained killer T-cell.
     if (e.def.waxy && (src.kind === 'innate' || (src.tower && src.tower.type === 'nk')) &&
@@ -87,7 +91,7 @@
       g.stats.cleanKills++;
       g.events.push({ type: 'clean', x: e.x, y: e.y, r: e.radius, reward: reward, antigen: e.antigen });
     } else {
-      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind === 'bacteria' });
+      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind !== 'virus', huge: e.kind === 'parasite' });
     }
   };
 

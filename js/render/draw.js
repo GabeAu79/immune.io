@@ -8,7 +8,8 @@
   var TAU = Math.PI * 2;
   var COLORS = {
     macrophage: '#f6c445', neutrophil: '#cfeaf8', nk: '#e2574c', dc: '#2fb8a0',
-    helperT: '#4a90e2', bcell: '#fff3c4', killerT: '#3d4fb8', antibody: '#b86a1c'
+    helperT: '#4a90e2', bcell: '#fff3c4', killerT: '#3d4fb8', antibody: '#b86a1c',
+    mast: '#c9a6ec', eosinophil: '#ff9e8f'
   };
   Draw.COLORS = COLORS;
 
@@ -398,7 +399,90 @@
 
   // ---------------------------------------------------------------- defenders
 
+  // Mast cell: a lumpy lilac cell packed with dark granules. k (0..1): swelling up
+  // before it bursts.
+  function mastBody(ctx, x, y, r, t, aim, k) {
+    var rr = r * (1 + 0.85 * Math.pow(k, 0.8));
+    if (k) { x += Math.sin(t * 97) * (0.5 + 2.2 * k); y += Math.cos(t * 83) * (0.5 + 2.2 * k); }
+    blob(ctx, x, y, rr, 9, 0.045, t * 1.3);
+    paint(ctx, k ? mixColor(COLORS.mast, '#ff9bd6', k * 0.7) : COLORS.mast);
+    ctx.fillStyle = '#6b3fa0';
+    for (var i = 0; i < 16; i++) {
+      var a = i * 2.39996 + 0.6, d = rr * 0.84 * Math.sqrt((i + 0.6) / 16);
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, rr * (0.085 + 0.02 * ((i * 7) % 3)), 0, TAU);
+      ctx.fill();
+    }
+    eyes(ctx, x, y, rr, aim, k ? 'angry' : undefined);
+    mouth(ctx, x, y, rr, k > 0.5 ? 'open' : k ? 'flat' : 'smile');
+  }
+
+  // Eosinophil: salmon pink, red granules, and the two-lobed nucleus it is known for
+  // (worn on top, like a bow).
+  function eosinophilBody(ctx, x, y, r, t, aim, busy) {
+    var i, a;
+    for (i = -1; i <= 1; i += 2) {
+      ctx.beginPath();
+      ctx.ellipse(x + i * r * 0.5, y - r * 0.78, r * 0.44, r * 0.3, i * 0.55 + Math.sin(t * 2.2) * 0.06 * i, 0, TAU);
+      paint(ctx, '#8e63c7', 2.4);
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    paint(ctx, COLORS.eosinophil);
+    ctx.fillStyle = '#d9432f';
+    for (i = 0; i < 9; i++) {
+      a = 0.32 + (i / 8) * (Math.PI - 0.64);
+      var d = r * (i % 2 ? 0.52 : 0.76);
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.95 + r * 0.04, r * 0.085, 0, TAU);
+      ctx.fill();
+    }
+    eyes(ctx, x, y, r, aim, busy ? 'angry' : undefined);
+    mouth(ctx, x, y, r, busy ? 'flat' : 'smile');
+  }
+
+  // A rocket granule: a fat red capsule with fins, nose along `ang`. s = scale.
+  function rocketGranule(ctx, x, y, ang, s, flame, time) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.scale(s, s);
+    if (flame) {
+      var f = 9 + Math.sin(time * 60) * 3;
+      ctx.beginPath();
+      ctx.moveTo(-8, -3.5);
+      ctx.quadraticCurveTo(-8 - f * 1.4, 0, -8, 3.5);
+      ctx.closePath();
+      ctx.fillStyle = '#ffb020';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-8, -2);
+      ctx.quadraticCurveTo(-8 - f * 0.8, 0, -8, 2);
+      ctx.closePath();
+      ctx.fillStyle = '#fff3a0';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-9, -7); ctx.lineTo(-3, -3.5); ctx.lineTo(-3, 3.5); ctx.lineTo(-9, 7); ctx.lineTo(-7, 0);
+    ctx.closePath();
+    paint(ctx, '#8e63c7', 1.8);
+    ctx.beginPath();
+    ctx.moveTo(-7, -4.5);
+    ctx.lineTo(4, -4.5);
+    ctx.quadraticCurveTo(12, -3.5, 13, 0);
+    ctx.quadraticCurveTo(12, 3.5, 4, 4.5);
+    ctx.lineTo(-7, 4.5);
+    ctx.closePath();
+    paint(ctx, '#e2553d', 2);
+    ctx.beginPath();
+    ctx.arc(3, -1.4, 1.5, 0, TAU);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.fill();
+    ctx.restore();
+  }
+
   // o: { t (time), aim, flash, dim, plasma, eat (macrophage lunge), sniper (killer T taking aim),
+  //      busy (eosinophil building a rocket),
   //      panic (on a plague needle), woozy (in a plague cloud) }
   Draw.tower = function (ctx, type, x, y, r, o) {
     o = o || {};
@@ -433,6 +517,10 @@
       mouth(ctx, x, y, r, face);
     } else if (type === 'neutrophil') {
       neutrophilGuy(ctx, x, y + r * 0.12, r * 0.72, { state: 'idle', time: t, dir: aim });
+    } else if (type === 'mast') {
+      mastBody(ctx, x, y, r, t, aim, 0);
+    } else if (type === 'eosinophil') {
+      eosinophilBody(ctx, x, y, r, t, aim, o.busy);
     } else if (type === 'nk') {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
@@ -656,6 +744,63 @@
     ctx.fill();
   }
 
+  // The parasitic worm: a long ringed body. pts: points along it from the head back,
+  // evenly spaced. r: half its thickness.
+  function wormBody(ctx, pts, r, phase, antigen) {
+    var A = CTD.ANTIGENS[antigen], n = pts.length, i, k;
+    var out = [];
+    for (i = 0; i < n; i++) {
+      var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      var len = CTD.dist(a.x, a.y, b.x, b.y) || 1;
+      var f = i / (n - 1);
+      // a slow wriggle that grows toward the tail; the tail tapers
+      var sway = Math.sin(i * 0.55 - phase * 1.2) * r * 0.22 * Math.min(1, f * 3);
+      out.push({
+        x: pts[i].x - ((b.y - a.y) / len) * sway, y: pts[i].y + ((b.x - a.x) / len) * sway,
+        nx: -(b.y - a.y) / len, ny: (b.x - a.x) / len,
+        r: r * (i < 2 ? 0.92 + i * 0.04 : f > 0.7 ? 1 - (f - 0.7) * 2.1 : 1)
+      });
+    }
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (k = 0; k < 2; k++) {
+      ctx.fillStyle = k ? A.color : INK;
+      ctx.beginPath();
+      for (i = n - 1; i >= 0; i--) {
+        ctx.moveTo(out[i].x + out[i].r, out[i].y);
+        ctx.arc(out[i].x, out[i].y, out[i].r + (k ? 0 : 2.6), 0, TAU);
+      }
+      ctx.fill();
+    }
+    // rings
+    ctx.strokeStyle = A.dark;
+    ctx.globalAlpha *= 0.4;
+    ctx.lineWidth = Math.max(1, r * 0.09);
+    ctx.beginPath();
+    for (i = 3; i < n - 1; i += 2) {
+      ctx.moveTo(out[i].x + out[i].nx * out[i].r * 0.82, out[i].y + out[i].ny * out[i].r * 0.82);
+      ctx.lineTo(out[i].x - out[i].nx * out[i].r * 0.82, out[i].y - out[i].ny * out[i].r * 0.82);
+    }
+    ctx.stroke();
+    ctx.globalAlpha /= 0.4;
+    // head: a scowl and a round mouth full of teeth
+    var h = out[0], ang = Math.atan2(out[0].y - out[1].y, out[0].x - out[1].x);
+    ctx.translate(h.x, h.y);
+    ctx.rotate(ang + Math.PI / 2);
+    scowl(ctx, 0, r * 0.28, r * 0.95);
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.42, r * 0.36, 0, TAU);
+    paint(ctx, '#5a1f2a', Math.max(1.4, r * 0.1));
+    ctx.fillStyle = '#fff';
+    for (i = 0; i < 6; i++) {
+      var ta = (i / 6) * TAU + phase * 0.4;
+      ctx.beginPath();
+      ctx.arc(Math.cos(ta) * r * 0.25, -r * 0.42 + Math.sin(ta) * r * 0.25, r * 0.075, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // o: { ang (direction of travel), divide (E. coli: 0..1 toward its next split),
   //      needle: { x, y } (plague: the cell it has stabbed) }
   function bacteriaBody(ctx, type, x, y, r, phase, o) {
@@ -818,7 +963,21 @@
     var def = CTD.ENEMIES[type];
     var r = o.r || def.radius, phase = o.phase || 0;
     ctx.save();
-    if (def.kind === 'bacteria') {
+    if (def.kind === 'parasite') {
+      // o.trail: where its body lies, from the head back. Without one (icons) it
+      // is drawn curled in an S, centred on (x, y).
+      var trail = o.trail, half = r; // fatter than the vessel: it bulges the walls
+      if (!trail) {
+        trail = [];
+        half = r * 0.42;
+        for (var w = 0; w <= 26; w++) {
+          var wf = w / 26;
+          trail.push({ x: x + r * 1.5 - wf * r * 3, y: y - r * 0.2 + Math.sin(wf * 6.6 + 0.4) * r * 0.75 });
+        }
+      }
+      wormBody(ctx, trail, half, phase, def.antigen);
+      if (o.marked) crosshair(ctx, x, y, r + 9 + Math.sin(phase * 2) * 1.5, phase * 0.5, '#ffb020', 3);
+    } else if (def.kind === 'bacteria') {
       bacteriaBody(ctx, type, x, y, r, phase, o);
     } else if (def.kind === 'cell') {
       if (def.detect <= 0 && !o.tagged) ctx.globalAlpha *= 0.6;
@@ -864,7 +1023,7 @@
       Draw.tower(ctx, art[1], cx, cy, s * 0.62, { t: 1 });
     } else if (kind === 'enemy') {
       var def = CTD.ENEMIES[art[1]];
-      var scale = def.kind === 'cell' ? (def.boss ? 0.62 : 0.72) : def.kind === 'bacteria' ? ({ staph: 0.6, ecoli: 0.46, strep: 0.5, tb: 0.58, plague: 0.46 })[art[1]] : 0.5;
+      var scale = def.kind === 'cell' ? (def.boss ? 0.62 : 0.72) : def.kind === 'parasite' ? 0.56 : def.kind === 'bacteria' ? ({ staph: 0.6, ecoli: 0.46, strep: 0.5, tb: 0.58, plague: 0.46 })[art[1]] : 0.5;
       Draw.enemy(ctx, art[1], cx, cy, { r: s * scale, phase: 1 });
     } else if (kind === 'fever') {
       ctx.lineWidth = 3; ctx.strokeStyle = INK;
@@ -1342,6 +1501,7 @@
     if (t.type === 'macrophage') o.eat = t.eat;
     if (t.type === 'bcell') o.plasma = t.levels[3] > 0;
     if (t.type === 'killerT') o.sniper = !!t.lock && t.lock.state !== 'probe';
+    if (t.type === 'eosinophil') o.busy = !!t.job;
     o.panic = !!t.stabbedBy;
     o.woozy = !!t.sup;
     return o;
@@ -1408,6 +1568,46 @@
       ctx.fillRect(t.x - w / 2 - 1, top, w + 2, 7);
       ctx.fillStyle = hurting && Math.sin(time * 20) > 0 ? '#fff' : frac > 0.5 ? '#6cc04a' : frac > 0.25 ? '#f0b429' : '#e2574c';
       ctx.fillRect(t.x - w / 2, top + 1, w * frac, 5);
+    }
+    if (t.healing) {
+      // an eosinophil is healing it: green plus signs drifting up
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (i = 0; i < 2; i++) {
+        var hp = (time * 0.7 + i * 0.5 + t.id * 0.37) % 1;
+        var hx = t.x + (i ? 1 : -1) * t.r * 0.75, hy = t.y - t.r * 0.2 - hp * 16;
+        ctx.globalAlpha = 1 - hp;
+        for (var pass = 0; pass < 2; pass++) {
+          ctx.strokeStyle = pass ? '#7be36a' : INK;
+          ctx.lineWidth = pass ? 2.4 : 4.6;
+          ctx.beginPath();
+          ctx.moveTo(hx - 3.5, hy); ctx.lineTo(hx + 3.5, hy);
+          ctx.moveTo(hx, hy - 3.5); ctx.lineTo(hx, hy + 3.5);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    if (t.job) {
+      // eosinophil: the rocket granule it is building, held overhead
+      var jp = Math.min(1, t.job.t / t.s.armTime);
+      var jy = t.y - t.r - 15 - jp * 5;
+      ctx.beginPath();
+      ctx.arc(t.x, jy, 13, -Math.PI / 2, -Math.PI / 2 + TAU * jp);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffb020';
+      ctx.stroke();
+      rocketGranule(ctx, t.x + Math.sin(time * 70) * jp * 1.2, jy, -Math.PI / 2, 0.45 + 0.4 * jp, false, time);
+    }
+    if (t.plasmaBoost > 0) {
+      // a plasma cell kept busy by an eosinophil: a small pink arrow pointing up
+      var bx = t.x + t.r * 0.9, by = t.y - t.r - 2 + Math.sin(time * 5 + t.id) * 2;
+      ctx.beginPath();
+      ctx.moveTo(bx - 5, by + 4);
+      ctx.lineTo(bx + 5, by + 4);
+      ctx.lineTo(bx, by - 5);
+      ctx.closePath();
+      paint(ctx, COLORS.eosinophil, 1.8);
     }
     if (t.sup) {
       // suppressed by a plague cloud: a purple arrow pointing down
@@ -1781,13 +1981,56 @@
       ctx.globalAlpha = 1;
     }
 
+    // Strep tunnels an eosinophil is repairing: green plus signs along them
+    for (i = 0; i < g.tunnels.length; i++) {
+      var tn = g.tunnels[i];
+      if (!(tn.fix > 1) || tn.dead) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (var q = 0; q < 3; q++) {
+        var qf = (time * 0.35 + q / 3) % 1;
+        var qx = tn.ax + (tn.bx - tn.ax) * qf, qy = tn.ay + (tn.by - tn.ay) * qf - 13;
+        ctx.globalAlpha = Math.sin(qf * Math.PI);
+        for (var qp = 0; qp < 2; qp++) {
+          ctx.strokeStyle = qp ? '#7be36a' : INK;
+          ctx.lineWidth = qp ? 2.4 : 4.6;
+          ctx.beginPath();
+          ctx.moveTo(qx - 3.5, qy); ctx.lineTo(qx + 3.5, qy);
+          ctx.moveTo(qx, qy - 3.5); ctx.lineTo(qx, qy + 3.5);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // eosinophil granules lying on the vessel
+    for (i = 0; i < g.granules.length; i++) {
+      var gr = g.granules[i];
+      if (!gr.down) continue;
+      var gs = 3.1 + Math.sin(time * 3 + gr.seed * 20) * 0.35;
+      ctx.beginPath();
+      ctx.arc(gr.x, gr.y, gs, 0, TAU);
+      paint(ctx, '#e2553d', 1.5);
+      ctx.beginPath();
+      ctx.arc(gr.x - 0.9, gr.y - 0.9, 0.9, 0, TAU);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fill();
+    }
+
     // enemies (infected cells underneath, viruses and bacteria on top)
     for (var pass = 0; pass < 2; pass++) {
       for (i = 0; i < g.enemies.length; i++) {
         e = g.enemies[i];
         if ((e.kind === 'cell') !== (pass === 0)) continue;
         var victim = e.stab && !e.stab.dead ? e.stab : null;
+        var trail = null;
+        if (e.kind === 'parasite') {
+          // its body lies along the vessel behind its head
+          trail = [];
+          for (var seg = 0; seg * 6 <= e.def.length; seg++) trail.push(CTD.Path.posAt(g.path, e.d - seg * 6));
+        }
         Draw.enemy(ctx, e.type, e.x, e.y + (e.kind === 'virus' ? Math.sin(e.wobble) * 1.5 : 0), {
+          trail: trail, marked: e.marked,
           phase: e.wobble,
           shieldFrac: e.maxShield ? e.shield / e.maxShield : undefined,
           tagged: e.tagT > 0,
@@ -1865,12 +2108,54 @@
         u.puffT = time;
         effects.push({ kind: 'puff', x: u.x - Math.cos(u.dir) * 6, y: u.y + ub * 0.9, life: 0.35, max: 0.35 });
       }
-      neutrophilGuy(ctx, u.x, u.y + (u.state === 'fuse' ? 0 : u.tower.r * 0.12), ub, { state: u.state, age: u.age, dir: u.dir, k: swell, time: time });
-      if (u.state === 'run') {
+      if (u.mast) {
+        var hop = u.state === 'run' ? Math.abs(Math.sin(u.age * 22)) * 5 : 0;
+        mastBody(ctx, u.x, u.y - hop, u.tower.r, time + u.tower.id, u.dir, swell);
+      } else {
+        neutrophilGuy(ctx, u.x, u.y + (u.state === 'fuse' ? 0 : u.tower.r * 0.12), ub, { state: u.state, age: u.age, dir: u.dir, k: swell, time: time });
+      }
+      if (u.state === 'run' && !u.mast) {
         ctx.font = font(12);
         ctx.textAlign = 'center';
         outlined(ctx, 'AAAAH!', u.x + Math.sin(time * 60) * 1.5, u.y - ub * 2.6, '#fff27a', 3);
       }
+    }
+
+    // eosinophil granules in the air
+    for (i = 0; i < g.granules.length; i++) {
+      var fl = g.granules[i];
+      if (fl.down) continue;
+      var fp = fl.t / fl.fly;
+      ctx.beginPath();
+      ctx.arc(fl.x0 + (fl.x - fl.x0) * fp, fl.y0 + (fl.y - fl.y0) * fp - Math.sin(fp * Math.PI) * 30, 3.4, 0, TAU);
+      paint(ctx, '#e2553d', 1.5);
+    }
+
+    // rocket granules: straight up off the field, then down onto the parasite
+    for (i = 0; i < g.rockets.length; i++) {
+      var rk = g.rockets[i], rp = rk.t / rk.flight, rx, ry, ra;
+      if (rp < 0.45) {
+        var up = rp / 0.45;
+        rx = rk.sx; ry = rk.sy - 22 - up * up * (rk.sy + 60); ra = -Math.PI / 2;
+      } else {
+        var dn = (rp - 0.45) / 0.55;
+        rx = rk.tx; ry = -60 + (rk.ty + 60) * dn * dn; ra = Math.PI / 2;
+        // where it is about to land
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(rk.tx, rk.ty, rk.blast * (1.5 - 0.5 * dn), 0, TAU);
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -time * 70;
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(255, 110, 40, ' + (0.4 + 0.6 * dn) + ')';
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (time - (rk.puffT || 0) > 0.04) {
+        rk.puffT = time;
+        effects.push({ kind: 'puff', x: rx, y: ry - Math.sin(ra) * 12, life: 0.4, max: 0.4 });
+      }
+      rocketGranule(ctx, rx, ry, ra, 1.25, true, time);
     }
 
     drawRain(ctx, g, dt);

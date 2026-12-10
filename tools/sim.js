@@ -170,16 +170,35 @@ function chain(distHelper, distEffector) {
     { place: 'macrophage', by: 'h2', dist: 45, name: 'm6' }, { up: 'm6', track: 0 }, { up: 'm6', track: 2 },
     { up: 'm5', track: 0 }, { up: 'm6', track: 0 }, { up: 'm3', track: 0 }, { up: 'm4', track: 2 },
     { up: 'h1', track: 2 }, { up: 'h2', track: 2 }, { up: 'm5', track: 2 }, { up: 'm6', track: 2 },
-    { up: 'm5', track: 0 }, { up: 'm6', track: 0 }, { up: 'm1', track: 0 }, { up: 'm2', track: 0 }
+    { up: 'm5', track: 0 }, { up: 'm6', track: 0 }, { up: 'm1', track: 0 }, { up: 'm2', track: 0 },
+    // getting ready for the worm: eosinophils along the vessel, laying granules
+    { place: 'eosinophil', d: 620, side: 1, name: 'e1', after: 20 },
+    { place: 'eosinophil', d: 1280, side: -1, name: 'e2' },
+    { place: 'eosinophil', d: 1880, side: 1, name: 'e3' },
+    { up: 'e1', track: 1 }, { up: 'e2', track: 1 }, { up: 'e3', track: 1 },
+    { up: 'e1', track: 2 }, { up: 'e2', track: 2 }, { up: 'e3', track: 2 },
+    { up: 'e1', track: 0 }, { up: 'e2', track: 0 }, { up: 'e3', track: 0 }
   ];
 }
+// the same build without the eosinophils
+function chainNoEos(a, b) { return chain(a, b).filter((s) => s.place !== 'eosinophil' && !/^e\d$/.test(s.up || '')); }
 
 // What a student does about bacteria: antibiotics when a few are on the field, and a
 // neutrophil dropped in front of the leading group every couple of seconds.
+// And about a worm: a mast cell beside it whenever it is not marked.
 function fightBacteria(opts) {
   opts = opts || {};
   return function (g, bot) {
     useArtWhenNeeded(g);
+    if (!opts.noMast && g.time - (bot.mastT || 0) > 3) {
+      // ...ideally where an eosinophil can reach it, so the mark is not wasted
+      const worm = g.enemies.find((e) => !e.dead && e.kind === 'parasite' && !e.marked);
+      const covered = worm && g.towers.some((t) => t.type === 'eosinophil' && !t.job && CTD.dist(t.x, t.y, worm.x, worm.y) < CTD.Towers.range(t) - 15);
+      if (worm && (covered || g.time - (bot.mastT || 0) > 9) && g.atp >= CTD.TOWERS.mast.cost && Game.unlocked(g, 'mast')) {
+        const s = spotByPath(g, 'mast', Math.min(g.path.length - 40, worm.d + 15), (bot.mastSide = -(bot.mastSide || 1)));
+        if (s && Game.place(g, 'mast', s.x, s.y)) bot.mastT = g.time;
+      }
+    }
     let n = 0, lead = null;
     for (const e of g.enemies) {
       if (e.dead || e.kind !== 'bacteria') continue;
@@ -215,10 +234,13 @@ const full = play('Full adaptive chain, in range', chain(55, 55), { onTick: figh
 const noArt = play('Full chain, never uses HIV medicine', chain(55, 55), { onTick: (g, bot) => { if (g.wave > 15) fightBacteria()(g, bot); } });
 check('ignoring HIV medicine costs helper T-cells', noArt.g.stats.helpersLost > full.g.stats.helpersLost);
 check('full chain wins all ' + CTD.RULES.classWaves + ' waves', !full.g.over && full.g.wave === CTD.RULES.classWaves && full.g.won);
+console.log('  (' + (full.g.stats.mastBursts || 0) + ' mast cells, ' + (full.g.stats.rockets || 0) + ' rockets, ' + (full.g.stats.granulesUsed || 0) + ' granules used)');
 console.log('  (' + full.g.stats.abxDoses + ' antibiotic doses, ' + full.g.stats.cellsLost + ' cells lost to toxins, ' + (full.g.stats.tunnels || 0) + ' tunnels, ' +
   (full.g.stats.divisions || 0) + ' E. coli divisions, resistance ' + CTD.BACTERIA_ORDER.map((a) => a + ' ' + Math.round(Game.resistance(full.g, a) * 100) + '%').join(', ') + ')');
 const noAbx = play('Full chain, no antibiotics', chain(55, 55), { onTick: fightBacteria({ noAbx: true }) });
 const noNets = play('Full chain, antibiotics only', chain(55, 55), { onTick: fightBacteria({ noNets: true }) });
+const noWorm = play('Full chain, no mast or eosinophils', chainNoEos(55, 55), { onTick: fightBacteria({ noMast: true }) });
+check('without mast cells and eosinophils the worm gets through (lost on wave ' + CTD.RULES.parasiteWave + ')', noWorm.g.over && noWorm.g.wave === CTD.RULES.parasiteWave && noWorm.g.stats.leakBy.worm > 0);
 const ignore = play('Full chain, ignores bacteria', chain(55, 55), { onTick: useArtWhenNeeded });
 check('ignoring the bacteria loses, after wave ' + (CTD.RULES.bacteriaWave - 1), ignore.g.over && ignore.g.wave >= CTD.RULES.bacteriaWave);
 check('adaptive cells learned the stealth antigen', full.g.towers.some((t) => t.type === 'bcell' && t.learned.stealth));
@@ -806,6 +828,263 @@ console.log('\nClass mode: the bacteria waves');
   const g = Game.create();
   g.wave = 20; g.atp = 9999;
   check('TB is the only bacterium with a vaccine', Game.buyVaccine(g, 'tb') && ['staph', 'ecoli', 'strep', 'plague'].every((a) => !Game.buyVaccine(g, a)));
+})();
+
+// ---------------------------------------------------------------- parasites
+function level(t, track, lv) { // set an upgrade level directly
+  t.levels[track] = lv;
+  CTD.Towers.recalc(t);
+}
+
+console.log('\nMast cell');
+(function () {
+  const M = CTD.TOWERS.mast.stats;
+  hold(CTD.ENEMIES.staph, 'speed', 0, () => hold(CTD.ENEMIES.worm, 'speed', 0, () => {
+    const g = bare(21);
+    const group = [0, 1, 2, 3].map((i) => Enemies.spawn(g, 'staph', 600 + i * 6, { hpMul: 100 }));
+    const spot = spotByPath(g, 'mast', 606, 1);
+    const mast = put(g, 'mast', spot.x, spot.y);
+    let bursts = 0, arrived = 0, squadNets = 0, burstAt = -1, lastNet = -1;
+    run(g, 8, (evs, t) => evs.forEach((e) => {
+      if (e.type === 'degranulate') { bursts++; burstAt = t; }
+      if (e.type === 'squadArrive') arrived++;
+      if (e.type === 'net' && e.squad) { squadNets++; lastNet = t; }
+    }));
+    const each = group.map((e) => Math.round(e.maxHp - e.hp));
+    check('it charges a group and bursts once, then it is gone (single use)', bursts === 1 && !g.towers.includes(mast) && g.units.length === 0);
+    check('it calls in ' + M.squad + ' neutrophils, whose nets land ' + (lastNet - burstAt).toFixed(1) + ' s after the burst', arrived === M.squad && squadNets === M.squad && lastNet > burstAt + M.squadDelay);
+    check('everything in the blast takes the burst and then the nets (' + each[0] + ' each: ' + M.damage + ' + ' + M.squad + ' x ' + M.squadDamage + ' x 3 for bacteria)',
+      each.every((d) => d === M.damage + M.squad * M.squadDamage * CTD.TOWERS.neutrophil.stats.vsBacteria));
+
+    const g2 = bare(21);
+    const worm = Enemies.spawn(g2, 'worm', 600, { hpMul: 1 });
+    const lone = spotByPath(g2, 'neutrophil', 600, -1);
+    const neut = put(g2, 'neutrophil', lone.x, lone.y);
+    run(g2, 3);
+    check('a neutrophil does not charge a worm on its own', g2.towers.includes(neut) && worm.hp === worm.maxHp);
+    neut.dead = true;
+    const s2 = spotByPath(g2, 'mast', 600, 1);
+    put(g2, 'mast', s2.x, s2.y);
+    let marks = 0;
+    run(g2, 8, (evs) => evs.forEach((e) => { if (e.type === 'marked') marks++; }));
+    check('a mast cell does: its burst does ' + M.vsParasite + ' times the damage to the worm (' + Math.round(worm.maxHp - worm.hp) + ' with the squad) and marks it',
+      marks === 1 && worm.marked && worm.maxHp - worm.hp === M.damage * M.vsParasite + M.squad * M.squadDamage);
+  }));
+})();
+
+console.log('\nParasitic worm');
+(function () {
+  const W = CTD.ENEMIES.worm;
+  hold(W, 'speed', 0, () => {
+    const g = Game.create({ seed: 22, mode: 'freeplay' });
+    g.inWave = true; g.queue = [{ t: 9999, type: 'common' }]; g.atp = 9999;
+    const worm = Enemies.spawn(g, 'worm', 600, { hpMul: 1 });
+    const mac = put(g, 'macrophage', worm.x + 40, worm.y + 40);
+    const nk = put(g, 'nk', worm.x - 50, worm.y + 40);
+    const h = put(g, 'helperT', worm.x, worm.y + 90);
+    const kt = put(g, 'killerT', worm.x - 30, worm.y + 70);
+    kt.learned.worm = h.active.worm = true;
+    let shots = 0, bites = 0;
+    run(g, 5, (evs) => evs.forEach((e) => { if (e.type === 'granules' || e.type === 'rail') shots++; if (e.type === 'gulp') bites++; }));
+    const bitten = worm.maxHp - worm.hp, perBite = bitten / bites;
+    check('a macrophage cannot swallow it, only bite: ' + perBite.toFixed(1) + ' damage a bite instead of ' + Math.round(mac.s.damage * (1 + mac.boost)),
+      bites > 0 && Math.abs(perBite - mac.s.damage * (1 + mac.boost) * W.armor) < 0.01);
+    check('NK and killer T-cells leave it alone', shots === 0 && !kt.lock);
+    g.towers = g.towers.filter((t) => t !== mac);
+    run(g, 1);
+    const hpA = worm.hp;
+    Enemies.damage(g, worm, 100, { kind: 'antibody', tower: null });
+    const ordinary = Math.round((hpA - worm.hp) * 100) / 100, hpB = worm.hp;
+    Enemies.damage(g, worm, 100, { kind: 'innate', tower: null, parasite: true });
+    const special = Math.round((hpB - worm.hp) * 100) / 100;
+    check('an ordinary attack does ' + ordinary + ' of 100 damage to it; one made for parasites does ' + special, ordinary === 100 * W.armor && special === 100);
+    const before = worm.hp;
+    Game.useAbx(g);
+    run(g, CTD.RULES.abxTime + 0.5);
+    check('antibiotics do nothing to it, and there is no vaccine', worm.hp === before && !Game.resistance(g, 'worm') && (g.inWave = false, !Game.buyVaccine(g, 'worm')));
+    check('it is tougher than anything else (' + W.hp + ' health) and too big for a Strep tunnel', Object.keys(CTD.ENEMIES).every((k) => CTD.ENEMIES[k].hp <= W.hp) && W.boss);
+  });
+})();
+
+console.log('\nEosinophil: granules');
+(function () {
+  const S = CTD.TOWERS.eosinophil.stats;
+  const g = bare(23);
+  const spot = spotByPath(g, 'eosinophil', 600, 1);
+  const eo = put(g, 'eosinophil', spot.x, spot.y);
+  g.inWave = false;
+  run(g, 10);
+  check('it tosses granules between waves too (' + g.granules.length + ' in 10 s)', g.granules.length >= 3 && g.granules.length < S.stock);
+  g.inWave = true;
+  run(g, S.tossEvery * S.stock + 20);
+  const inReach = g.granules.every((m) => m.down && CTD.dist(m.x, m.y, eo.x, eo.y) <= S.range + 14);
+  check('it lays them on the vessel in its range, and stops at ' + S.stock, g.granules.length === S.stock && eo.granules === S.stock && inReach);
+  g.queue = [];
+  run(g, 0.2);
+  check('they stay when the wave ends', !g.inWave && g.granules.length === S.stock);
+  const first = Math.min.apply(null, g.granules.map((m) => m.d)), last = Math.max.apply(null, g.granules.map((m) => m.d));
+  const cell = Enemies.spawn(g, 'cell_common', first - 30, { hpMul: 100 });
+  cell.shedT = 9999;
+  run(g, (last - first + 80) / CTD.ENEMIES.cell_common.speed);
+  check('an infected cell rolls over them unharmed', cell.d > last && cell.hp === cell.maxHp && g.granules.length === S.stock);
+  cell.dead = true;
+  eo.s.stock = 0; // stop it restocking, to count what one pass uses
+  const staph = Enemies.spawn(g, 'staph', first - 30, { hpMul: 100 });
+  run(g, (last - first + 80) / CTD.ENEMIES.staph.speed);
+  check('a bacterium sets off each one it runs over (' + S.stock + ' x ' + S.granuleDamage + ' damage) and uses them up',
+    g.granules.length === 0 && eo.granules === 0 && Math.round(staph.maxHp - staph.hp) === S.stock * S.granuleDamage);
+  level(eo, 1, 3);
+  check('Granule Factory: a granule every ' + eo.s.tossEvery.toFixed(1) + ' s instead of ' + S.tossEvery + ', and ' + eo.s.stock + ' at once', eo.s.tossEvery < S.tossEvery && eo.s.stock > S.stock);
+})();
+
+console.log('\nEosinophil: healing');
+(function () {
+  const R = CTD.RULES, needle = CTD.ENEMIES.plague.needle, tox = CTD.ENEMIES.staph.toxin;
+  const heals = CTD.TOWERS.eosinophil.upgrades[0].set.heal;
+  hold(CTD.ENEMIES.staph, 'speed', 0, () => {
+    const g = bare(24);
+    g.inWave = false;
+    const staph = Enemies.spawn(g, 'staph', 300, { hpMul: 1000 });
+    const dc = put(g, 'dc', staph.x + 45, staph.y);
+    const eo = put(g, 'eosinophil', staph.x + 45, staph.y + 95); // out of the toxin's reach itself
+    run(g, 5);
+    const noHeal = dc.maxHp - dc.hp;
+    check('without the Tissue Repair upgrade it heals nothing (' + Math.round(noHeal) + ' health lost in 5 s)', Math.abs(noHeal - tox.dps * 5) < 0.5 && eo.hp === eo.maxHp);
+    level(eo, 0, 1);
+    const hp1 = dc.hp;
+    run(g, 5);
+    check('level 1 heals ' + heals[0] + ' a second, even while the cell is under attack', Math.abs(dc.hp - hp1 - (heals[0] - tox.dps) * 5) < 0.5);
+    level(eo, 0, 3);
+    run(g, 10);
+    check('level 3 (' + heals[2] + ' a second) brings it back to full health beside one Staph', dc.hp > dc.maxHp - 0.1);
+    const eo2 = put(g, 'eosinophil', staph.x + 100, staph.y + 60);
+    level(eo2, 0, 3);
+    run(g, 1);
+    check('two eosinophils do not add up', dc.healRate === heals[2]);
+  });
+  check('its best healing (' + Math.max.apply(null, heals) + ' a second) is less than the plague\'s needle takes (' + needle.dps + ')', Math.max.apply(null, heals) < needle.dps);
+  hold(needle, 'chance', 1, () => hold(CTD.ENEMIES.plague.cloud, 'first', 999, () => {
+    function stabbed(withHealer) {
+      const g = bare(24);
+      const boss = Enemies.spawn(g, 'plague', 600, { hpMul: 1000 });
+      const mac = put(g, 'macrophage', boss.x + 50, boss.y + 50);
+      if (withHealer) level(put(g, 'eosinophil', mac.x, mac.y + 95), 0, 3);
+      let died = -1;
+      run(g, 40, (evs, t) => evs.forEach((e) => { if (e.type === 'cellLost' && died < 0) died = t; }));
+      return died;
+    }
+    const alone = stabbed(false), healed = stabbed(true);
+    check('a cell on the needle still dies with a fully upgraded eosinophil beside it (after ' + healed.toFixed(0) + ' s instead of ' + alone.toFixed(0) + ' s)', alone > 0 && healed > alone + 5);
+  }));
+})();
+
+console.log('\nEosinophil: tunnel repairs');
+(function () {
+  const R = CTD.RULES, site = Game.create().sites[0], repair = CTD.TOWERS.eosinophil.stats.repair;
+  hold(CTD.ENEMIES.strep.tunnel, 'chance', 1, () => {
+    function dig(withEos) {
+      const g = bare(25);
+      g.inWave = false;
+      if (withEos) put(g, 'eosinophil', (site.ax + site.bx) / 2, (site.ay + site.by) / 2 + 60);
+      Enemies.spawn(g, 'strep', site.dA - 5, { hpMul: 1000 });
+      let started = -1, opened = -1, healed = -1;
+      run(g, 60, (evs, t) => evs.forEach((e) => {
+        if (e.type === 'tunnelStart') started = t;
+        if (e.type === 'tunnelOpen') opened = t;
+        if (e.type === 'tunnelHealed') healed = t;
+      }));
+      return { dig: opened - started, close: healed - opened };
+    }
+    const plain = dig(false), fixed = dig(true);
+    check('a tunnel in its range takes ' + fixed.dig.toFixed(1) + ' s to dig instead of ' + plain.dig.toFixed(1) + ' s', Math.abs(fixed.dig / plain.dig - repair) < 0.1);
+    check('and closes in ' + fixed.close.toFixed(1) + ' s instead of ' + plain.close.toFixed(1) + ' s', Math.abs(plain.close / fixed.close - repair) < 0.1);
+  });
+})();
+
+console.log('\nEosinophil: rocket granule');
+(function () {
+  const S = CTD.TOWERS.eosinophil.stats;
+  hold(CTD.ENEMIES.worm, 'speed', 0, () => hold(S, 'stock', 0, () => { // no granules: only the rocket
+    const g = bare(26);
+    g.inWave = false;
+    const worm = Enemies.spawn(g, 'worm', 600, { hpMul: 10 });
+    const spot = spotByPath(g, 'eosinophil', 600, 1), spot2 = spotByPath(g, 'eosinophil', 600, -1);
+    const eo = put(g, 'eosinophil', spot.x, spot.y), eo2 = put(g, 'eosinophil', spot2.x, spot2.y);
+    run(g, 5);
+    check('an unmarked worm in range: no rocket', !eo.job && !eo2.job && g.rockets.length === 0 && worm.hp === worm.maxHp);
+    function fire() {
+      worm.marked = true;
+      let armed = 0, launchAt = -1, hitAt = -1;
+      run(g, 8, (evs, t) => evs.forEach((e) => {
+        if (e.type === 'rocketArm') armed++;
+        if (e.type === 'rocketLaunch') launchAt = t;
+        if (e.type === 'rocketHit') hitAt = t;
+      }));
+      return { armed, launchAt, hitAt };
+    }
+    const hp0 = worm.hp, a = fire();
+    check('a marked worm: it builds a rocket for ' + a.launchAt.toFixed(1) + ' s, and it lands ' + (a.hitAt - a.launchAt).toFixed(1) + ' s after launch',
+      Math.abs(a.launchAt - S.armTime) < 0.1 && Math.abs(a.hitAt - a.launchAt - S.flight) < 0.1);
+    check('the rocket does ' + Math.round(hp0 - worm.hp) + ' damage and uses up the mark', hp0 - worm.hp === S.rocketDamage && !worm.marked && !worm.claim);
+    check('one mark, one rocket, even with two eosinophils in range', a.armed === 1 && (g.stats.rockets || 0) === 1);
+    level(eo, 2, 3); level(eo2, 2, 3);
+    const b = fire();
+    check('Rapid Response: the rocket is ready in ' + b.launchAt.toFixed(1) + ' s', Math.abs(b.launchAt - eo.s.armTime) < 0.1 && eo.s.armTime < S.armTime / 2);
+    worm.marked = true;
+    worm.tagT = 99;
+    const hp1 = worm.hp;
+    run(g, 8);
+    check('a worm tagged with antibodies takes double (' + Math.round(hp1 - worm.hp) + ')', hp1 - worm.hp === S.rocketDamage * 2);
+    worm.marked = true;
+    run(g, 0.5);
+    const builder = eo.job ? eo : eo2;
+    Game.sell(g, builder);
+    run(g, 6);
+    check('if the eosinophil building it is sold, another takes over the mark', !worm.marked && (g.stats.rockets || 0) === 4);
+  }));
+})();
+
+console.log('\nEosinophil: plasma cell support');
+(function () {
+  hold(CTD.ENEMIES.staph, 'speed', 0, () => {
+    function rate(plasma, withEos) {
+      const g = bare(27);
+      g.inWave = false;
+      const staph = Enemies.spawn(g, 'staph', 600, { hpMul: 100000 });
+      const b = put(g, 'bcell', staph.x + 60, staph.y + 60);
+      const h = put(g, 'helperT', staph.x + 60, staph.y + 120);
+      b.learned.staph = h.active.staph = true;
+      if (plasma) level(b, 3, 1);
+      if (withEos) level(put(g, 'eosinophil', staph.x + 120, staph.y + 60), 3, 3);
+      let n = 0;
+      run(g, 20, (evs) => evs.forEach((e) => { if (e.type === 'antibody') n++; }));
+      return n;
+    }
+    const boost = CTD.TOWERS.eosinophil.upgrades[3].set.plasma[2];
+    const plain = rate(true, false), helped = rate(true, true), bcell = rate(false, false), bcellEos = rate(false, true);
+    check('a plasma cell in its range fires ' + Math.round((helped / plain - 1) * 100) + '% faster (' + plain + ' -> ' + helped + ' antibodies in 20 s)', Math.abs(helped / plain - (1 + boost)) < 0.1); // the sim's 1/60 s step rounds the firing interval
+    check('an ordinary B cell gets nothing from it (' + bcell + ' -> ' + bcellEos + ')', bcell === bcellEos);
+  });
+})();
+
+console.log('\nClass mode: the parasite waves');
+(function () {
+  const R = CTD.RULES, B = CTD.TEXT.briefings;
+  let first = 0;
+  for (let n = 1; n <= R.classWaves && !first; n++) if (CTD.Waves.summary(CTD.Waves.get('class', n, 1)).worm) first = n;
+  const g = Game.create();
+  g.atp = 9999;
+  const spot = spotByPath(g, 'mast', 600, 1);
+  g.wave = R.parasiteWave - 2;
+  const early = Game.place(g, 'mast', spot.x, spot.y) || Game.place(g, 'eosinophil', spot.x, spot.y);
+  g.wave = R.parasiteWave - 1;
+  check('mast cells and eosinophils unlock with the first worm, on wave ' + first, first === R.parasiteWave && !early && !!Game.place(g, 'eosinophil', spot.x, spot.y) && Game.unlocked(g, 'mast'));
+  check('the worm and both new cells are introduced by briefing cards before that wave', [['enemy', 'worm'], ['tower', 'mast'], ['tower', 'eosinophil']].every((a) =>
+    (B[first] || []).some((c) => c.art[0] === a[0] && c.art[1] === a[1])));
+  check('each has an encyclopedia entry with a "Game vs. real life" note',
+    ['Mast Cell', 'Eosinophil', 'Parasitic worm'].every((t) => CTD.TEXT.encyclopedia.some((e) => e.title === t && e.versus)));
+  check('the last scripted wave (' + R.classWaves + ') has a briefing, and every cell and upgrade has its text',
+    !!B[R.classWaves] && CTD.TOWER_ORDER.every((t) => CTD.TEXT.towers[t] && CTD.TOWERS[t].upgrades.every((u) => CTD.TEXT.upgrades[t][u.key])));
 })();
 
 console.log('\nDeveloper mode');

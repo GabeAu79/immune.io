@@ -27,6 +27,14 @@
       name: 'Dendritic Cell', short: 'Presents antigen',
       desc: 'No attack. Samples antigen from every invader in its large range, even stealth viruses, and presents it to helper T-cells. Dendritic cells in range of each other pass antigen along, so a chain of them can reach a distant helper. Also extends the range of nearby cells.'
     },
+    mast: {
+      name: 'Mast Cell', short: 'Bursts, calls a squad',
+      desc: '<b>Single use.</b> Waits like a neutrophil, charges the biggest group it recognises, and bursts, emptying its granules on everything nearby. It always <b>calls in three neutrophils</b>, which throw their nets on the same spot a moment later. Against a <b>parasite</b> the burst does five times the damage and <b>marks</b> it for eosinophils.'
+    },
+    eosinophil: {
+      name: 'Eosinophil', short: 'Granules, repairs, rockets',
+      desc: 'A support cell. It keeps <b>tossing granules</b> onto the vessel, between waves too. They stay there until a virus, bacterium or parasite runs over them. It <b>repairs Strep tunnels</b> in range, and can be upgraded to <b>heal</b> nearby cells. When a parasite <b>marked by a mast cell</b> comes into range, it drops everything, makes <b>anti-parasite granules</b> and launches them as a rocket.'
+    },
     helperT: {
       name: 'Helper T-Cell', short: 'Activates B and killer T',
       desc: 'No attack. Once a dendritic cell in range shows it an antigen, it activates B cells and killer T-cells in its own range and boosts nearby macrophages. HIV targets it.'
@@ -49,6 +57,13 @@
       present: { name: 'Antigen Display', desc: 'Collects more antigen per kill and presents it faster and further.' }
     },
     neutrophil: {},
+    mast: {},
+    eosinophil: {
+      heal: { name: 'Tissue Repair', desc: 'Heals immune cells in range, even while they are under attack. A little at first, more with each level, but never as fast as the plague\'s needle drains.' },
+      granules: { name: 'Granule Factory', desc: 'Tosses granules faster and keeps more of them on the vessel.' },
+      rocket: { name: 'Rapid Response', desc: 'Makes its anti-parasite granules faster when a marked parasite shows up.' },
+      plasma: { name: 'Plasma Cell Support', desc: 'B cells in range that have become plasma cells fire antibodies faster.' }
+    },
     nk: {
       damage: { name: 'Deadlier Granules', desc: 'Each granule does more damage.' },
       range: { name: 'Wider Patrol', desc: 'More range.' },
@@ -102,7 +117,7 @@
     },
     // why there is no vaccine button for these antigens
     noVaccineLabel: 'No vaccine:',
-    noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far' },
+    noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far', worm: 'none exists for people yet' },
     vaccineName: { tb: 'TB (BCG vaccine)' }
   };
 
@@ -122,7 +137,12 @@
     presenterReady: 'Presenting antigen.',
     stabbed: 'On the plague\'s needle: paralysed and losing health. Kill the plague to free it.',
     suppressed: 'In a plague cloud: slower, weaker, and slow to pass on antigen.',
-    hurt: 'Being damaged by Staph toxins.'
+    hurt: 'Being damaged by Staph toxins.',
+    healing: 'Being healed by an eosinophil.',
+    eosRocket: 'Making anti-parasite granules.',
+    eosGranules: 'Granules on the vessel: ',
+    eosNoHeal: 'Not healing yet: needs Tissue Repair.',
+    plasmaBoost: 'Kept busy by an eosinophil: firing faster.'
   };
 
   T.ui = {
@@ -167,7 +187,12 @@
     cloud: 'Suppressed!',
     lostToxin: ' destroyed by Staph toxins!',
     lostNeedle: ' killed by the plague!',
-    health: 'Health'
+    health: 'Health',
+    squadCall: 'Calling neutrophils!',
+    marked: 'MARKED!',
+    rocketArm: 'Making anti-parasite granules!',
+    rocketHit: 'KABOOM!',
+    wormDead: 'The worm is destroyed!'
   };
 
   // ------------------------------------------------------------ briefing cards
@@ -297,9 +322,33 @@
         body: '<b>Yersinia pestis</b>, the bacterium behind the Black Death. It carries a <b>needle</b>: now and then it stops, stabs an immune cell and drains it until the cell dies or the plague is killed. A stabbed cell is paralysed. It also leaves a <b>cloud</b> that makes the immune cells inside it slower, weaker and slow to pass on antigen.'
       },
       {
-        title: 'Final wave',
+        title: 'Every bacterium at once',
         art: ['enemy', 'tb'],
-        body: 'Viruses and bacteria together, with the plague behind them. Antibodies for free invaders, NK and killer T-cells for infected cells and bacteria, phagocytes and nets for bacteria, and antibiotics when it counts. Good luck!'
+        body: 'Viruses and bacteria together, with the plague behind them. Antibodies for free invaders, NK and killer T-cells for infected cells and bacteria, phagocytes and nets for bacteria, and antibiotics when it counts. After this, one last kind of invader arrives.'
+      }
+    ],
+    21: [
+      {
+        title: 'Parasites',
+        art: ['enemy', 'worm'],
+        body: 'A <b>parasitic worm</b> is an animal made of millions of cells: far too big for any immune cell to swallow. <b>Macrophages can only nibble at it</b>: they, and almost everything else you own, do a tenth of their usual damage. Antibiotics do nothing. You need two new innate cells.'
+      },
+      {
+        title: 'Mast cell',
+        art: ['tower', 'mast'],
+        body: '<b>Single use</b>, like a neutrophil: it charges, bursts, and then <b>calls in a squad of neutrophils</b> for a second hit. Its burst does five times the damage to a parasite and <b>marks</b> it.'
+      },
+      {
+        title: 'Eosinophil',
+        art: ['tower', 'eosinophil'],
+        body: 'It <b>tosses granules</b> onto the vessel that stay until an invader runs over them, <b>repairs Strep tunnels</b>, and can be upgraded to <b>heal</b> your cells. When a <b>marked</b> parasite comes into range it makes <b>anti-parasite granules</b> and launches them as a rocket. Mast cell first, then eosinophil: that is how you kill a worm.'
+      }
+    ],
+    22: [
+      {
+        title: 'Final wave',
+        art: ['enemy', 'plague'],
+        body: 'Everything at once: viruses, bacteria, the plague, and two worms. Keep your helper T-cells alive, save a mast cell for each worm, and use antibiotics when it counts. Good luck!'
       }
     ]
   };
@@ -330,6 +379,18 @@
       game: 'Does not attack. Samples antigen from every enemy in range, including stealth viruses. When it has enough, it primes helper T-cells in range. It also passes that antigen to any dendritic cell in its range, so a chain of them can carry it to a helper T-cell far away. Cells near it get extra range.',
       real: 'Dendritic cells are the messengers between innate and adaptive immunity. They constantly sample their surroundings, then carry antigens to a lymph node and show them to T-cells that have never seen that antigen before.',
       versus: 'Real dendritic cells travel to a lymph node, and that is where T and B cells are activated. In the game, "being in range" stands in for meeting in the lymph node. Passing antigen from one dendritic cell to the next is real too: cells that carry antigen in from the tissue can hand it to dendritic cells that live in the lymph node. The range bonus represents chemical signals called cytokines.'
+    },
+    {
+      group: 'Defenders', title: 'Mast Cell', art: ['tower', 'mast'],
+      game: 'Single use. It waits, charges the biggest group of enemies it recognises and bursts, damaging and slowing everything nearby. It always calls in three neutrophils, which arrive a moment later and throw their nets on the same spot. A parasite caught in the burst takes five times the damage and is marked, which is what lets an eosinophil launch its anti-parasite granules at it.',
+      real: 'Mast cells sit in the tissues that meet the outside world: skin, airways and gut. Each is packed with granules of histamine and other chemicals, and coated with IgE antibodies. When those antibodies catch their antigen, the cell empties its granules within seconds (degranulation). Histamine widens blood vessels and makes them leaky, and other signals call in neutrophils and eosinophils. This is a major defence against parasitic worms. It is also what an allergy is: mast cells firing at something harmless, such as pollen or peanuts.',
+      versus: 'A real mast cell does not run anywhere and does not die when it fires: it stays in its tissue and refills its granules over the following days. It does little damage itself; its job is to raise the alarm and bring other cells in. The "mark" stands for that alarm, and for the IgE antibodies that really flag a worm. Those antibodies are made by B cells, so in real life this response needs the adaptive system too.'
+    },
+    {
+      group: 'Defenders', title: 'Eosinophil', art: ['tower', 'eosinophil'],
+      game: 'A support cell. It keeps tossing granules onto the vessel in its range, between waves too. They stay there until a virus, bacterium or parasite runs over one (infected cells roll over them unharmed). Strep tunnels in its range are slower to dig and faster to close. Upgrades let it heal nearby immune cells and speed up plasma cells. When a parasite marked by a mast cell comes into range, it stops everything else, makes anti-parasite granules and launches them as a rocket: heavy damage, and the mark is used up.',
+      real: 'Eosinophils are white blood cells named for the way their granules soak up the red dye eosin. Their nucleus usually has two lobes. The granules hold proteins that are toxic to parasitic worms. A worm is far too big to swallow, so eosinophils crowd onto its surface, guided by the antibodies stuck to it, and empty their granules against its skin. They also release growth factors that help damaged tissue repair itself, and in bone marrow they help keep antibody-making plasma cells alive.',
+      versus: 'There are no rockets: an eosinophil has to touch the worm. Granules are released on contact, not left lying around like mines, and they damage your own tissue too, which is why eosinophils cause much of the harm in asthma. Their part in tissue repair is real but modest, and they do not heal other immune cells. The plasma-cell support comes mostly from studies in mice and is still debated. Eosinophils and mast cells also matter far less against viruses and bacteria than the game suggests.'
     },
     {
       group: 'Defenders', title: 'Helper T-Cell', art: ['tower', 'helperT'],
@@ -416,6 +477,12 @@
       versus: 'The needle is far too small to see and only works when the bacterium is touching the cell. There is no cloud: the same injected proteins, and one released at the needle tip, are what quieten the immune response around the bacteria. The game splits that into two attacks so you can see both effects.'
     },
     {
+      group: 'Invaders', title: 'Parasitic worm', art: ['enemy', 'worm'],
+      game: 'Huge, slow and extremely tough. It is too big to swallow, so a macrophage can only take bites out of it. Neutrophils will not charge it on their own, and every ordinary attack, the macrophage\'s bite included, does a tenth of its normal damage. The exceptions are the attacks made for parasites: a mast cell\'s burst and the neutrophils it calls, and an eosinophil\'s granules and rockets. A mast cell marks it; an eosinophil in range then fires a rocket and uses up the mark. A worm tagged with antibodies takes double damage from all of these. Antibiotics do nothing, and there is no vaccine.',
+      real: 'Parasitic worms (helminths) include roundworms, hookworms, tapeworms and flukes. They are animals, built from millions of cells, and range from a millimetre to several metres long. About a billion and a half people carry at least one kind. Blood flukes (Schistosoma) really do live inside blood vessels. Because no cell can swallow a worm, the body uses a different plan: IgE antibodies coat it, mast cells empty their granules to raise the alarm, and eosinophils attack its surface. Worm infections are treated with their own drugs (anthelmintics), not antibiotics.',
+      versus: 'Even a small worm is thousands of times longer than an immune cell: at this game\'s scale it would not fit on the screen. The immune system rarely kills a worm outright; many survive for years by calming the immune response around them. Most also live in the gut or other tissues, not the bloodstream.'
+    },
+    {
       group: 'Big ideas', title: 'Bacteria vs. viruses', art: ['enemy', 'ecoli'],
       game: 'Viruses are small and weak but make infected cells, which need NK cells and killer T-cells. Bacteria are big and tough and never make infected cells. Macrophages, neutrophil nets, antibodies and antibiotics work on them, and because a bacterium is a cell, so do NK cells and trained killer T-cells. Nothing that kills cells can touch a free virus.',
       real: 'A bacterium is a complete living cell with its own machinery: it feeds, grows and divides by itself. A virus is a package of genetic material that can only copy itself inside a host cell. That is why the tools differ. Killer T-cells and NK cells work by destroying infected host cells, which matters most for viruses. Phagocytes that swallow whole microbes matter most for bacteria. Antibodies help against both.',
@@ -435,7 +502,7 @@
     },
     {
       group: 'Big ideas', title: 'Antigens and memory', art: ['antigens'],
-      game: 'Each virus family and each bacterial species has its own coloured antigen. Coloured dots under an adaptive cell show which antigens it has learned. Learned antigens stay learned, except HIV.',
+      game: 'Each virus family, bacterial species and parasite has its own coloured antigen. Coloured dots under an adaptive cell show which antigens it has learned. Learned antigens stay learned, except HIV.',
       real: 'An antigen is any molecule the adaptive immune system can recognise, such as a viral spike protein. After an infection, memory T and B cells for that antigen can last for decades and respond much faster the second time.',
       versus: 'Real memory is not always permanent, and viruses such as influenza change their antigens over time, which is why you can catch the flu again.'
     },
@@ -472,8 +539,9 @@
       '<b>Antibodies</b> deal with free viruses. <b>Killer T-cells and NK cells</b> deal with infected cells (and, in this game, bacteria).',
       '<b>HIV</b> is dangerous because it destroys helper T-cells, the coordinators.',
       'A <b>vaccine</b> trains the body in advance. <b>Serum</b> is borrowed, short-lived protection.',
-      '<b>Bacteria</b> are living cells: phagocytes, nets and antibodies stop them, not killer T-cells.',
-      '<b>Antibiotics</b> kill bacteria, never viruses, and every dose selects for <b>resistance</b>.'
+      '<b>Bacteria</b> are living cells: in real life phagocytes, nets and antibodies stop them, not killer T-cells.',
+      '<b>Antibiotics</b> kill bacteria, never viruses, and every dose selects for <b>resistance</b>.',
+      'A <b>worm</b> is too big to swallow: <b>mast cells</b> raise the alarm and <b>eosinophils</b> attack it with granules.'
     ]
   };
 })();

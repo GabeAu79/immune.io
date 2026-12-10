@@ -60,6 +60,9 @@
     dig: function () { tone(110, 70, 0.3, 'sawtooth', 0.07); tone(150, 90, 0.25, 'square', 0.04, 0.12); },
     stab: function () { tone(1500, 200, 0.16, 'sawtooth', 0.07); tone(160, 60, 0.3, 'square', 0.06, 0.05); },
     cloud: function () { tone(220, 90, 0.7, 'sine', 0.09); tone(233, 95, 0.7, 'sine', 0.07); },
+    call: function () { tone(660, 0, 0.09, 'square', 0.04, 0.25); tone(880, 0, 0.09, 'square', 0.04, 0.37); tone(1100, 0, 0.14, 'square', 0.04, 0.49); },
+    toss: function () { tone(500, 760, 0.08, 'sine', 0.04); },
+    whoosh: function () { tone(200, 1500, 0.5, 'sawtooth', 0.06); tone(120, 60, 0.35, 'square', 0.05); },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0, 0.22, 'triangle', 0.09, i * 0.14); }); }
   };
 

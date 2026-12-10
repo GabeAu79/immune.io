@@ -30,7 +30,7 @@
     artCooldown: 30,
     adaptiveUnlockWave: 4,
     artUnlockWave: 12,
-    classWaves: 20,
+    classWaves: 22,
 
     // --- bacteria
     bacteriaWave: 16, // Class mode: bacteria, and antibiotics, arrive from this wave
@@ -51,10 +51,14 @@
     maxTunnels: 2, // open at the same time
     tunnelFollow: 0.5, // chance that a pathogen reaching a tunnel mouth takes it
     tunnelOpen: 5, // seconds a finished tunnel stays fully open before it starts to heal
-    tunnelHeal: 12 // pixels per second the healed part grows, in each direction
+    tunnelHeal: 12, // pixels per second the healed part grows, in each direction
+
+    // --- parasites
+    parasiteWave: 21, // Class mode: the worm, mast cells and eosinophils arrive from this wave
+    granuleMax: 90 // most eosinophil granules that can lie on the vessel at once (whole field)
   };
 
-  CTD.TOWER_ORDER = ['macrophage', 'neutrophil', 'nk', 'dc', 'helperT', 'bcell', 'killerT'];
+  CTD.TOWER_ORDER = ['macrophage', 'neutrophil', 'nk', 'dc', 'mast', 'eosinophil', 'helperT', 'bcell', 'killerT'];
 
   CTD.TOWERS = {
     macrophage: {
@@ -94,6 +98,52 @@
         { key: 'range', costs: [70, 110, 170], mul: { range: [1.15, 1.3, 1.45] } },
         { key: 'present', costs: [70, 120, 180], mul: { sampleRate: [1.5, 2.2, 3], presentSpeed: [1.4, 1.9, 2.5] } },
         { key: 'buff', costs: [80, 130, 200], set: { buff: [0.22, 0.3, 0.4] } }
+      ]
+    },
+    mast: {
+      // Single use, like a neutrophil: it waits, charges the busiest group it recognises
+      // and bursts, emptying its granules (`damage` within `blast`).
+      //   vsParasite : a parasite in the blast takes this many times the damage, and is
+      //                marked for the eosinophils
+      //   squad      : it always calls in this many neutrophils. The first arrives
+      //                `squadDelay` seconds after the burst, the rest `squadGap` apart, and
+      //                each throws a net (`squadDamage`, triple to bacteria) on the same spot
+      // `unlock`: the RULES entry holding the Class mode wave it becomes available.
+      arm: 'innate', cost: 200, radius: 14, consumable: true, unlock: 'parasiteWave',
+      stats: {
+        range: 115, damage: 40, blast: 70, flySpeed: 240, windup: 0.4, fuse: 0.7, slow: 0.6, slowTime: 2,
+        vsBacteria: 1, vsParasite: 5, squad: 3, squadDelay: 0.9, squadGap: 0.35, squadDamage: 14
+      },
+      upgrades: []
+    },
+    eosinophil: {
+      // A support cell with four jobs.
+      //   granules : it tosses one onto the vessel every `tossEvery` seconds, between
+      //              waves too, until `stock` of its own are lying there. A granule does
+      //              `granuleDamage` to the first free pathogen that runs over it
+      //              (x `vsParasite` to a parasite) and is used up. Granules stay
+      //              between waves.
+      //   repair   : Strep tunnels in range are dug `repair` times slower and close
+      //              `repair` times faster.
+      //   heal     : immune cells in range regain `heal` health per second, even while
+      //              under attack. 0 until the first Healing upgrade, and always less
+      //              than the plague's needle takes.
+      //   rocket   : when a parasite marked by a mast cell comes into range it drops
+      //              everything, spends `armTime` seconds making anti-parasite granules, and
+      //              launches them as a rocket. It lands `flight` seconds later for `rocketDamage`
+      //              (and `rocketSplash` of that to free pathogens within `rocketBlast`),
+      //              and uses up the mark.
+      //   plasma   : B cells in range that have the Plasma Cell upgrade fire this much faster.
+      arm: 'innate', cost: 160, radius: 15, unlock: 'parasiteWave',
+      stats: {
+        range: 110, tossEvery: 3, stock: 8, granuleDamage: 20, vsParasite: 3, repair: 2, heal: 0,
+        armTime: 2.5, flight: 1.2, rocketDamage: 700, rocketBlast: 48, rocketSplash: 0.25, plasma: 0
+      },
+      upgrades: [
+        { key: 'heal', costs: [80, 120, 180], set: { heal: [2, 3.5, 5] } },
+        { key: 'granules', costs: [70, 120, 190], mul: { tossEvery: [0.75, 0.55, 0.4] }, add: { stock: [3, 6, 10] } },
+        { key: 'rocket', costs: [80, 130, 200], mul: { armTime: [0.75, 0.55, 0.4] } },
+        { key: 'plasma', costs: [90, 150, 230], set: { plasma: [0.15, 0.3, 0.5] } }
       ]
     },
     helperT: {

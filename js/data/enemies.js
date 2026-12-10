@@ -4,8 +4,9 @@
 // speed   pixels / second   detect  chance an innate cell recognises it (1 = always, 0 = never)
 // reward  ATP for a kill    leak    Body Health lost if it reaches the end
 //
-// kind: 'virus' (free virus), 'bacteria' (free bacterium) or 'cell' (infected body cell).
-// NK cells and killer T-cells only attack 'cell'. Antibiotics only hurt 'bacteria'.
+// kind: 'virus' (free virus), 'bacteria' (free bacterium), 'parasite' (a worm) or
+// 'cell' (infected body cell). NK cells and killer T-cells attack 'cell' and 'bacteria'.
+// Antibiotics only hurt 'bacteria'. Macrophages cannot swallow a 'parasite'.
 (function () {
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
@@ -14,6 +15,7 @@
   // these one at a time.
   //   noVaccine  : no vaccine can be bought (the reason is in text.js)
   //   bacteria   : a bacterial species
+  //   parasite   : a parasite
   //   resistGain : antibiotic resistance this species gains each time a dose hits it (0..1)
   CTD.ANTIGENS = {
     common: { name: 'Common virus', color: '#6cc04a', dark: '#2f6b1c' },
@@ -24,9 +26,10 @@
     ecoli: { name: 'E. coli', color: '#d8b98a', dark: '#7a5a2c', bacteria: true, noVaccine: true, resistGain: 0.18 },
     strep: { name: 'Strep', color: '#45aee6', dark: '#125480', bacteria: true, noVaccine: true, resistGain: 0.1 },
     tb: { name: 'TB', color: '#8a97ad', dark: '#3d485b', bacteria: true, resistGain: 0.4 },
-    plague: { name: 'Plague', color: '#565064', dark: '#1f1b29', bacteria: true, noVaccine: true, resistGain: 0.12 }
+    plague: { name: 'Plague', color: '#565064', dark: '#1f1b29', bacteria: true, noVaccine: true, resistGain: 0.12 },
+    worm: { name: 'Worm', color: '#f5e6c4', dark: '#9c7440', parasite: true, noVaccine: true }
   };
-  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv', 'staph', 'ecoli', 'strep', 'tb', 'plague'];
+  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv', 'staph', 'ecoli', 'strep', 'tb', 'plague', 'worm'];
   CTD.BACTERIA_ORDER = ['staph', 'ecoli', 'strep', 'tb', 'plague'];
 
   var E = (CTD.ENEMIES = {
@@ -97,6 +100,17 @@
       hp: 700, shield: 0, speed: 18, radius: 22, reward: 60, leak: 30, detect: 1,
       needle: { chance: 0.15, range: 85, dps: 10, rest: 5, paralyse: true },
       cloud: { every: 11, first: 4, radius: 105, time: 5, rate: 0.65, damage: 0.7, present: 0.4 }
+    },
+
+    // ---- parasites
+    // Parasitic worm: huge, slow, and far too big for any cell to swallow (a
+    // macrophage only takes bites). Everything does only `armor` of its normal damage to it, except mast cells, the neutrophils
+    // they call in, and eosinophils. `length` is how much vessel its body covers
+    // (drawing only: it is hit at its head).
+    worm: {
+      name: 'Parasitic worm', kind: 'parasite', boss: true, antigen: 'worm',
+      hp: 1200, shield: 0, speed: 18, radius: 25, reward: 80, leak: 40, detect: 1,
+      armor: 0.1, length: 320
     }
   });
 

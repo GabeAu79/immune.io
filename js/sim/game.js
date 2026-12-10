@@ -25,6 +25,9 @@
       enemies: [],
       units: [], // neutrophils on their one charge
       shots: [], // NK granules in flight or latched on
+      calls: [], // neutrophil squads a mast cell has called, still on their way
+      granules: [], // eosinophil granules, in the air or lying on the vessel (they stay between waves)
+      rockets: [], // eosinophil rocket granules in flight
       vaccine: {}, // antigen -> last wave number it protects
       serumT: 0, serumCd: 0, artT: 0, artCd: 0,
       abxT: 0, abxCd: 0, // antibiotics: seconds of the current dose left, and cooldown
@@ -47,10 +50,19 @@
     return g;
   };
 
+  // The Class mode wave a cell becomes available (1 = from the start).
+  Game.unlockWave = function (type) {
+    var def = CTD.TOWERS[type];
+    return def.unlock ? CTD.RULES[def.unlock] : def.arm === 'adaptive' ? CTD.RULES.adaptiveUnlockWave : 1;
+  };
+
   Game.unlocked = function (g, type) {
-    if (g.mode === 'freeplay' || g.dev) return true;
-    if (CTD.TOWERS[type].arm !== 'adaptive') return true;
-    return g.wave + 1 >= CTD.RULES.adaptiveUnlockWave;
+    return g.mode === 'freeplay' || g.dev || g.wave + 1 >= Game.unlockWave(type);
+  };
+
+  // Parasites, with mast cells and eosinophils, arrive last in Class mode.
+  Game.parasitesUnlocked = function (g) {
+    return g.mode === 'freeplay' || g.dev || g.wave + 1 >= CTD.RULES.parasiteWave;
   };
 
   Game.artUnlocked = function (g) {
@@ -279,6 +291,7 @@
     CTD.Towers.update(g, dt);
     CTD.Towers.updateUnits(g, dt);
     CTD.Towers.updateShots(g, dt);
+    CTD.Towers.updateGranules(g, dt);
     CTD.Tunnels.update(g, dt);
     CTD.Enemies.update(g, dt);
 
