@@ -29,9 +29,11 @@
       sup: null, // the plague cloud it is standing in: { rate, damage, present }
       healRate: 0, healing: false, // health per second an eosinophil is giving it
       plasmaBoost: 0, // B cell (plasma cell): fire-rate bonus from an eosinophil
-      job: null, // eosinophil: the rocket it is building, { target, t }
+      job: null, // eosinophil: its strike on a marked parasite, { target, t, go, cuts, at, next }
       tossT: 1, granules: 0, // eosinophil: seconds to its next granule; how many of its own are out
-      spots: null, spotsRange: 0 // eosinophil: stretches of vessel it can reach
+      spots: null, spotsRange: 0, // eosinophil: stretches of vessel it can reach
+      hot: 0, // inflammation near a cut: how much faster it works (see sim/injury.js)
+      shove: null // pushed aside by a cut: { x, y } where it was, and t seconds of the slide left (drawing only)
     };
     Towers.recalc(t);
     t.cd4 = t.s.cd4 || 0;
@@ -150,7 +152,7 @@
     var range = Towers.range(t);
     // A worm is far too big to swallow, so it only takes a bite: the worm's armor
     // leaves a tenth of the damage. Free pathogens come first.
-    var e = firstInRange(g, t, range, function (e) { return (e.kind === 'virus' || e.kind === 'bacteria') && Towers.sees(g, t, e); }) ||
+    var e = firstInRange(g, t, range, function (e) { return (e.kind === 'virus' || e.kind === 'bacteria' || e.kind === 'protist') && Towers.sees(g, t, e); }) ||
       firstInRange(g, t, range, function (e) { return e.kind === 'parasite' && Towers.sees(g, t, e); }) ||
       firstInRange(g, t, range, function (e) { return e.kind === 'cell' && Towers.sees(g, t, e); });
     if (!e) return;
@@ -215,14 +217,29 @@
   act.mast = act.neutrophil;
 
   // Eosinophil: a support cell.
-  //   rocket   : a parasite marked by a mast cell comes into range -> it drops everything
-  //              else, builds a rocket granule (t.job), and launches it (g.rockets).
-  //   granules : otherwise, during a wave, it tosses granules onto the vessel in its reach.
+  //   flurry   : a parasite marked by a mast cell comes into range -> it drops everything
+  //              else (t.job) and makes anti-parasite granules for `armTime`. Then it
+  //              flash-steps: it blinks to `slashes` places along the parasite (job.at is
+  //              where it is standing right now), is back home after `flurry` seconds,
+  //              and `beat` seconds after that the cuts open and the damage lands.
+  //              If another marked parasite is in range by then, it is already making
+  //              the granules for that one (job.next), so two parasites in a row take
+  //              no longer than they did when it fired rockets.
+  //   granules : otherwise it tosses granules onto the vessel in its reach.
   // Its healing, tunnel repairs and plasma-cell boost are worked out in support() and
-  // Towers.repair(), and stop while it is building a rocket.
+  // Towers.repair(). They stop while it is making anti-parasite granules, but not for
+  // the second or so of the flurry itself.
   function dropJob(t) {
-    if (t.job && t.job.target.claim === t) t.job.target.claim = null;
+    for (var j = t.job; j; j = j.next) if (j.target.claim === t) j.target.claim = null;
     t.job = null;
+  }
+  function newJob(g, t, e) {
+    e.claim = t;
+    g.events.push({ type: 'strikeArm', x: t.x, y: t.y });
+    return { target: e, t: 0, go: false, cuts: 0, at: null, next: null };
+  }
+  function markedInRange(g, t, range) {
+    return firstInRange(g, t, range, function (e) { return e.kind === 'parasite' && e.marked && !e.claim; });
   }
 
   // The stretches of vessel (distances along it) within reach of this cell.
@@ -238,32 +255,83 @@
     return spots;
   }
 
+  // Where along a parasite the cuts of a flurry land (0 = its head, 1 = its tail). No
+  // dice are rolled: the order just has to jump about.
+  var CUTS = [0.14, 0.8, 0.42, 0.96, 0.26, 0.64, 0.04, 0.88, 0.52, 0.34, 0.72];
+
+  // The k-th cut on parasite e: the point on its body (x, y), which way the body runs
+  // there (ang), and where the eosinophil stands to make it (sx, sy), on alternate sides.
+  function cutAt(g, e, k) {
+    var d = Math.max(4, e.d - CUTS[k % CUTS.length] * (e.def.length || 0));
+    var p = CTD.Path.posAt(g.path, d), a = CTD.Path.posAt(g.path, d - 4), b = CTD.Path.posAt(g.path, d + 4);
+    var ang = Math.atan2(b.y - a.y, b.x - a.x), side = k % 2 ? 1 : -1, off = e.radius * 0.8;
+    return { x: p.x, y: p.y, ang: ang, k: k, sx: p.x - Math.sin(ang) * side * off, sy: p.y + Math.cos(ang) * side * off };
+  }
+
+  // The cuts open: that one parasite takes the strike, and the mast cell's mark is used
+  // up. Nothing else is touched, however close it is.
+  function landStrike(g, t, e) {
+    var s = t.s, src = { kind: 'innate', tower: t, parasite: true }, cuts = [], i;
+    for (i = 0; i < s.slashes; i++) cuts.push(cutAt(g, e, i));
+    g.stats.strikes = (g.stats.strikes || 0) + 1;
+    g.events.push({ type: 'strikeHit', x: e.x, y: e.y, r: e.radius, cuts: cuts });
+    e.marked = false;
+    e.claim = null;
+    CTD.Enemies.damage(g, e, s.strikeDamage, src);
+  }
+
   act.eosinophil = function (g, t, dt) {
     var s = t.s, range = Towers.range(t), e;
     if (t.job) {
-      e = t.job.target;
-      if (e.dead || !e.marked || CTD.dist(t.x, t.y, e.x, e.y) > range * 1.4 + e.radius) {
-        dropJob(t); // it died, someone else used the mark, or it got away
+      var job = t.job;
+      e = job.target;
+      // once it has gone it finishes the job; before that the parasite can still get away
+      if (e.dead || !e.marked || (!job.go && CTD.dist(t.x, t.y, e.x, e.y) > range * 1.4 + e.radius)) {
+        // it died, someone else used the mark, or it got away: on to the next one, if any
+        if (e.claim === t) e.claim = null;
+        t.job = job.next;
+        if (t.job) return;
       } else {
         t.aim = Math.atan2(e.y - t.y, e.x - t.x);
-        t.job.t += dt;
-        if (t.job.t < s.armTime) return;
-        t.job = null; // e.claim stays until the rocket lands
+        job.t += dt;
+        if (job.t < s.armTime) return;
+        if (!job.go) {
+          job.go = true;
+          t.flash = 0.3;
+          t.tossT = s.tossEvery;
+          g.events.push({ type: 'strikeGo', x: t.x, y: t.y, tower: t });
+        } else if (job.next) {
+          job.next.t = Math.min(s.armTime, job.next.t + dt);
+        } else if ((e = markedInRange(g, t, range))) {
+          job.next = newJob(g, t, e);
+        } else {
+          t.tossT -= dt; // the flurry is over so fast that its next granule is not held up
+        }
+        e = job.target;
+        var ft = job.t - s.armTime, n = Math.round(s.slashes);
+        while (job.cuts < n && ft >= (s.flurry * job.cuts) / n) {
+          var from = job.at || { sx: t.x, sy: t.y };
+          job.at = cutAt(g, e, job.cuts++);
+          g.events.push({
+            type: 'strikeCut', tower: t, x: job.at.sx, y: job.at.sy, fx: from.sx, fy: from.sy,
+            cx: job.at.x, cy: job.at.y, ang: job.at.ang, k: job.at.k, r: e.radius, wait: s.flurry + s.beat - ft
+          });
+        }
+        if (ft < s.flurry) return;
+        if (job.at) {
+          g.events.push({ type: 'strikeBack', tower: t, x: t.x, y: t.y, fx: job.at.sx, fy: job.at.sy });
+          job.at = null; // home again
+        }
+        if (ft < s.flurry + s.beat) return;
+        t.job = job.next;
         t.flash = 0.3;
-        t.tossT = s.tossEvery;
-        g.rockets.push({
-          sx: t.x, sy: t.y, tx: e.x, ty: e.y, target: e, tower: t, t: 0, flight: s.flight,
-          damage: s.rocketDamage, blast: s.rocketBlast, splash: s.rocketSplash, dead: false
-        });
-        g.events.push({ type: 'rocketLaunch', x: t.x, y: t.y });
+        landStrike(g, t, e);
         return;
       }
     }
-    e = firstInRange(g, t, range, function (e) { return e.kind === 'parasite' && e.marked && !e.claim; });
+    e = markedInRange(g, t, range);
     if (e) {
-      e.claim = t;
-      t.job = { target: e, t: 0 };
-      g.events.push({ type: 'rocketArm', x: t.x, y: t.y });
+      t.job = newJob(g, t, e);
       return;
     }
     t.tossT -= dt; // between waves too
@@ -294,7 +362,7 @@
   }
 
   function working(t) { // an eosinophil that is free to do its support jobs
-    return t.type === 'eosinophil' && !t.dead && !t.job && !(t.stabbedBy && t.stabbedBy.def.needle.paralyse);
+    return t.type === 'eosinophil' && !t.dead && (!t.job || t.job.go) && !(t.stabbedBy && t.stabbedBy.def.needle.paralyse);
   }
 
   // How many times faster a Strep tunnel closes (and slower it is dug) thanks to the
@@ -514,6 +582,7 @@
       // A cell on a plague needle is paralysed. A cell in a plague cloud is slowed.
       if (t.stabbedBy && t.stabbedBy.def.needle.paralyse) continue;
       if (t.sup) dt *= t.sup.rate;
+      if (t.hot) dt *= 1 + t.hot; // inflamed tissue near a cut: it does everything faster
       if (t.cd > 0) t.cd -= dt;
       if (t.flash > 0) t.flash -= step;
       if (act[t.type]) act[t.type](g, t, dt);
@@ -720,11 +789,8 @@
     }
   }
 
-  // Eosinophil granules and rockets.
-  //   granule : flies from the cell to its spot on the vessel, then lies there until a
-  //             free pathogen runs over it (infected cells roll over them unharmed)
-  //   rocket  : goes up, comes down on its parasite `flight` seconds later, and uses up
-  //             the mast cell's mark
+  // Eosinophil granules: each flies from the cell to its spot on the vessel, then lies
+  // there until a free pathogen runs over it (infected cells roll over them unharmed).
   Towers.updateGranules = function (g, dt) {
     var i, j, e, m, any = false;
     for (i = 0; i < g.granules.length; i++) {
@@ -735,7 +801,7 @@
     }
     for (i = 0; any && i < g.enemies.length; i++) {
       e = g.enemies[i];
-      if (e.dead || e.kind === 'cell' || e.tunnel) continue;
+      if (e.dead || e.kind === 'cell' || e.tunnel || e.cut) continue; // (in a tunnel or a cut: not on the vessel)
       for (j = 0; j < g.granules.length; j++) {
         m = g.granules[j];
         if (!m.down || m.dead || Math.abs(m.d - e.d) > e.radius + 3) continue;
@@ -748,29 +814,39 @@
       }
     }
     if (any) g.granules = g.granules.filter(function (m) { return !m.dead; });
+  };
 
-    for (i = 0; i < g.rockets.length; i++) {
-      var r = g.rockets[i];
-      e = r.target;
-      if (!e.dead) { r.tx = e.x; r.ty = e.y; }
-      r.t += dt;
-      if (r.t < r.flight) continue;
-      r.dead = true;
-      g.stats.rockets = (g.stats.rockets || 0) + 1;
-      g.events.push({ type: 'rocketHit', x: r.tx, y: r.ty, r: r.blast });
-      var src = { kind: 'innate', tower: r.tower, parasite: true };
-      for (j = 0; j < g.enemies.length; j++) {
-        var o = g.enemies[j];
-        if (o === e || o.dead || o.kind === 'cell' || CTD.dist(o.x, o.y, r.tx, r.ty) > r.blast + o.radius) continue;
-        CTD.Enemies.damage(g, o, r.damage * r.splash, src);
-      }
-      if (!e.dead) {
-        e.marked = false;
-        e.claim = null;
-        CTD.Enemies.damage(g, e, r.damage, src);
-      }
+  // How the cell looks, from its upgrades (see `forms` in data/towers.js):
+  //   stage   : 1 as placed, 2 with some details, 3 its final form
+  //   attack  : it has the details for its attack upgrades (cells that do both jobs)
+  //   support : ...and those for its support upgrades
+  //   kit     : it has enough upgrades for the gear of its second look (a plasma cell
+  //             wears that gear only if this is so)
+  //   bought  : upgrades bought in all
+  Towers.look = function (t) {
+    var F = t.def.forms, ups = t.def.upgrades, look = { stage: 1, attack: false, support: false, kit: false, bought: 0 }, i;
+    var all = true, fin = 0; // every upgrade at its maximum? levels of the `final` upgrade
+    for (i = 0; i < ups.length; i++) {
+      look.bought += t.levels[i];
+      if (!ups[i].locked && t.levels[i] < ups[i].costs.length) all = false;
+      if (F && ups[i].key === F.final) fin = t.levels[i];
     }
-    if (g.rockets.length) g.rockets = g.rockets.filter(function (r) { return !r.dead; });
+    if (!F) return look;
+    function maxed(keys) {
+      for (var k = 0; k < ups.length; k++) {
+        if (keys.indexOf(ups[k].key) >= 0 && t.levels[k] < ups[k].costs.length) return false;
+      }
+      return true;
+    }
+    if (F.attack) {
+      look.attack = maxed(F.attack);
+      look.support = maxed(F.support);
+      look.stage = 1 + (look.attack ? 1 : 0) + (look.support ? 1 : 0);
+      return look;
+    }
+    look.kit = look.bought - fin >= F.second;
+    look.stage = (F.final ? fin > 0 : all) ? 3 : look.kit ? 2 : 1;
+    return look;
   };
 
   Towers.upgradeCost = function (t, i) {

@@ -27,7 +27,6 @@
       shots: [], // NK granules in flight or latched on
       calls: [], // neutrophil squads a mast cell has called, still on their way
       granules: [], // eosinophil granules, in the air or lying on the vessel (they stay between waves)
-      rockets: [], // eosinophil rocket granules in flight
       vaccine: {}, // antigen -> last wave number it protects
       serumT: 0, serumCd: 0, artT: 0, artCd: 0,
       abxT: 0, abxCd: 0, // antibiotics: seconds of the current dose left, and cooldown
@@ -36,6 +35,9 @@
       resist: {}, // antigen -> antibiotic resistance, 0..RULES.resistMax
       clouds: [], // plague clouds hanging over the field: { x, y, r, t, max, def }
       tunnels: [], // Strep tunnels (see sim/tunnels.js)
+      wall: [], // the cells of the vessel wall (see sim/wall.js)
+      cuts: [], // an injury: the cuts there are now (two in a double injury; see sim/injury.js)
+      cut: null, // the first of them, or null
       sites: [], // where tunnels can start
       seen: {}, // enemy types that have appeared
       events: [], // drained by the page for effects, sounds and pop-ups
@@ -46,7 +48,7 @@
       won: false,
       stats: { kills: {}, bursts: 0, cleanKills: 0, leaks: 0, healthLost: 0, helpersLost: 0, atpEarned: 0, learned: {}, leakBy: {}, vaccines: 0, cellsLost: 0, abxDoses: 0 }
     };
-    g.sites = CTD.Tunnels.sites(g.path);
+    CTD.Wall.build(g); // also sets g.sites
     return g;
   };
 
@@ -85,6 +87,7 @@
     var r = CTD.TOWERS[type].radius;
     if (x < r || y < r || x > CTD.W - r || y > CTD.H - r) return false;
     if (CTD.Path.nearest(g.path, x, y).dist < CTD.MAP.vesselHalfWidth + r - 2) return false;
+    if (CTD.Injury.blocks(g, x, y, r)) return false; // nothing can stand on an open cut
     for (var i = 0; i < g.towers.length; i++) {
       var t = g.towers[i];
       if (CTD.dist(x, y, t.x, t.y) < r + t.r + 2) return false;
@@ -104,10 +107,16 @@
   Game.upgrade = function (g, t, i) {
     var cost = CTD.Towers.upgradeCost(t, i);
     if (cost === null || g.atp < cost) return false;
+    var was = CTD.Towers.look(t);
     g.atp -= cost;
     t.spent += cost;
     t.levels[i]++;
     CTD.Towers.recalc(t);
+    var now = CTD.Towers.look(t);
+    if (now.stage > was.stage || (now.stage === 3 && now.kit && !was.kit)) {
+      // a new look: `set` says which details it has just earned (cells that do both jobs)
+      g.events.push({ type: 'evolve', x: t.x, y: t.y, tower: t, stage: now.stage, set: now.attack && !was.attack ? 'attack' : now.support && !was.support ? 'support' : null });
+    }
     return true;
   };
 
@@ -115,9 +124,21 @@
   Game.devSpawn = function (g, type, count, hpMul) {
     var def = CTD.ENEMIES[type];
     if (!def) return 0;
+    if (def.wall) { // an infected wall cell: infect healthy ones, picked at random
+      var ok = g.wall.filter(function (c) { return c.state === 'ok' && !c.cap && !c.hurt; });
+      for (var n = 0; n < count && ok.length; n++) {
+        CTD.Wall.infect(g, ok.splice(Math.floor(g.wallRng() * ok.length), 1)[0], def.antigen, hpMul || 1);
+      }
+      return n;
+    }
     var gap = def.radius * 2 + 4;
     for (var i = 0; i < count; i++) CTD.Enemies.spawn(g, type, (count - 1 - i) * gap, { hpMul: hpMul || 1 });
     return count;
+  };
+
+  // Developer mode: open a cut now (or two), whatever the wave.
+  Game.devInjury = function (g, count) {
+    return CTD.Injury.start(g, count);
   };
 
   Game.sellValue = function (t) {
@@ -234,6 +255,15 @@
       for (var i = 0; i < grp[1]; i++) g.queue.push({ t: grp[3] + i * grp[2], type: grp[0] });
     });
     g.queue.sort(function (a, b) { return a.t - b.t; });
+    CTD.Wall.startWave(g);
+    // an injury: everything comes through a cut. (If no room for one can be found,
+    // which should never happen, the same pathogens walk in at the entry instead.)
+    if (spec.injury && !CTD.Injury.start(g, spec.injury === 2 ? 2 : 1)) {
+      CTD.RULES.cutPool.forEach(function (p, k) {
+        for (var i = 0; i < p[1] * 4; i++) g.queue.push({ t: k * 2 + i * 1.2, type: p[0] });
+      });
+      g.queue.sort(function (a, b) { return a.t - b.t; });
+    }
     g.events.push({ type: 'waveStart', wave: g.wave });
     return true;
   };
@@ -293,12 +323,16 @@
     CTD.Towers.updateShots(g, dt);
     CTD.Towers.updateGranules(g, dt);
     CTD.Tunnels.update(g, dt);
+    CTD.Injury.update(g, dt);
     CTD.Enemies.update(g, dt);
+    CTD.Wall.update(g, dt);
 
+    // an infected wall cell does not hold the wave up: it can stay for several waves
     var alive = false;
-    for (var i = 0; i < g.enemies.length; i++) if (!g.enemies[i].dead) { alive = true; break; }
+    for (var i = 0; i < g.enemies.length; i++) if (!g.enemies[i].dead && !g.enemies[i].wallCell) { alive = true; break; }
     g.enemies = g.enemies.filter(function (e) { return !e.dead; });
 
-    if (g.inWave && !g.queue.length && !alive && !g.over) endWave(g);
+    // a wave with a cut in it cannot end until the cut is sealed
+    if (g.inWave && !g.queue.length && !alive && !CTD.Injury.pending(g) && !g.over) endWave(g);
   };
 })();

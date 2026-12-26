@@ -19,7 +19,7 @@
   var briefed = {};
   var pendingBriefing = null;
   var resistNotes = []; // species whose antibiotic resistance just rose, for one banner
-  var toldTunnel = false;
+  var toldTunnel = false, toldWall = false;
 
   // ---------------------------------------------------------------- actions
 
@@ -64,6 +64,7 @@
     App.ui.paused = false;
     briefed = {};
     toldTunnel = false;
+    toldWall = false;
     Draw.clearFx();
     Hud.reset();
     brief(1);
@@ -73,7 +74,7 @@
     App.ui.placing = type;
     if (type) {
       App.ui.selected = null;
-      Hud.setInfo('tower', type);
+      if (type === 'platelet') Hud.setInfo('item', type); else Hud.setInfo('tower', type); // (platelets are not a cell)
     } else {
       Hud.setInfo('wave');
     }
@@ -101,6 +102,7 @@
     if (g.inWave) {
       g.queue = [];
       g.enemies.forEach(function (e) { e.dead = true; });
+      CTD.Injury.forceSeal(g, true);
     } else {
       g.wave++;
       brief(g.wave + 1);
@@ -117,6 +119,11 @@
 
   // ---------------------------------------------------------------- events
 
+  // How a flash-stepping eosinophil's afterimages look: like the cell itself.
+  function ghostLook(t) {
+    return t && Draw.looks ? CTD.Towers.look(t) : null;
+  }
+
   function handle(ev) {
     var g = App.g, A = ev.antigen ? CTD.ANTIGENS[ev.antigen] : null;
     switch (ev.type) {
@@ -127,8 +134,44 @@
           Draw.banner(T.ui.wormDead, '#b8f29a');
         } else if (ev.big) Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 10, spread: 22, size: 4, life: 0.45, max: 0.45 });
         else Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, life: 0.3, max: 0.3 });
+        if (ev.toxo) {
+          Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: 46, color: '#ffe08a', lw: 5, life: 0.5, max: 0.5 });
+          Draw.floatText(ev.x, ev.y - 16, '+' + ev.reward + ' ATP', '#ffe08a', 18);
+          Draw.banner(T.ui.toxoCaught + ' +' + ev.reward + ' ATP', '#ffe08a');
+          Sound.play('meow');
+          break;
+        }
         if (ev.reward > 1) Draw.floatText(ev.x, ev.y - 8, '+' + ev.reward, '#ffe08a', 11);
         Sound.play('pop', 0.04);
+        break;
+      case 'wallInfect':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 22, r1: 6, color: A.color, lw: 3, life: 0.35, max: 0.35 });
+        Draw.floatText(ev.x, ev.y - 16, T.ui.wallInfect, '#ffd166', 13);
+        if (!toldWall) { toldWall = true; Draw.banner(T.ui.wallFirst, '#ffd166'); }
+        Sound.play('lock', 0.2);
+        break;
+      case 'wallLyse':
+        Draw.shake(5);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 52, color: '#ff5a3c', lw: 6, life: 0.5, max: 0.5 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 14, spread: 34, size: 3.6, life: 0.6, max: 0.6 });
+        Draw.floatText(ev.x, ev.y - 20, T.ui.wallLyse, '#ff8a6b', 17);
+        Draw.banner(T.ui.wallLyseBanner.replace('{n}', ev.count), '#ff9f8a');
+        Sound.play('burst', 0.08);
+        break;
+      case 'wallRegrow':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: 16, color: '#b8f29a', lw: 2.5, life: 0.4, max: 0.4 });
+        Draw.floatText(ev.x, ev.y - 12, T.ui.wallRegrow, '#b8f29a', 11);
+        break;
+      case 'toxo':
+        Draw.banner(T.ui.toxo, '#ffd9a0');
+        Sound.play('meow');
+        try { localStorage.setItem('ctd.seen.toxo', '1'); } catch (err) { /* private browsing: it just stays secret */ }
+        break;
+      case 'toxoSettle':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 20, r1: 6, color: '#f2a65a', lw: 3, life: 0.4, max: 0.4 });
+        Draw.floatText(ev.x, ev.y - 16, T.ui.toxoPurr, '#ffd9a0', 13);
+        Draw.banner(T.ui.toxoSettle, '#ffd9a0');
+        Sound.play('meow');
         break;
       case 'burst':
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: ev.r, r1: ev.r * 2.6, color: '#ff5a3c', lw: 6, life: 0.45, max: 0.45 });
@@ -237,23 +280,42 @@
         Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#e2553d', n: 6, spread: 12, size: 2.4, life: 0.3, max: 0.3 });
         Sound.play('snap', 0.05);
         break;
-      case 'rocketArm':
-        Draw.floatText(ev.x, ev.y - 34, T.ui.rocketArm, '#ffb020', 13);
+      case 'strikeArm':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.strikeArm, '#ffb020', 13);
         Sound.play('lock', 0.1);
         break;
-      case 'rocketLaunch':
-        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y - 16, r0: 4, r1: 26, color: '#ffb020', lw: 4, life: 0.3, max: 0.3 });
-        Sound.play('whoosh', 0.1);
+      case 'strikeGo': // it vanishes from its post
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 16, r1: 3, color: '#ffffff', lw: 3, life: 0.16, max: 0.16 });
+        Draw.fx({ kind: 'after', x: ev.x, y: ev.y, look: ghostLook(ev.tower), life: 0.36, max: 0.36 });
+        Sound.play('blink');
         break;
-      case 'rocketHit':
+      case 'strikeCut': // one blink of the flurry: gone from (fx, fy), a cut at (cx, cy)
+        if (ev.fx !== ev.tower.x || ev.fy !== ev.tower.y) Draw.fx({ kind: 'after', x: ev.fx, y: ev.fy, look: ghostLook(ev.tower), life: 0.3, max: 0.3 });
+        Draw.fx({ kind: 'streak', x: ev.fx, y: ev.fy, x1: ev.x, y1: ev.y, life: 0.14, max: 0.14 });
+        // a hairline where it cut, which waits there until the cuts open
+        Draw.fx({ kind: 'slash', x: ev.cx, y: ev.cy, ang: ev.ang + Math.PI / 2 + (ev.k % 2 ? -0.5 : 0.5), len: ev.r * 1.5, thin: true, life: ev.wait, max: ev.wait });
+        Sound.play('slice');
+        break;
+      case 'strikeBack': // home again
+        Draw.fx({ kind: 'after', x: ev.fx, y: ev.fy, look: ghostLook(ev.tower), life: 0.36, max: 0.36 });
+        Draw.fx({ kind: 'streak', x: ev.fx, y: ev.fy, x1: ev.x, y1: ev.y, life: 0.16, max: 0.16 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: 20, color: '#ffffff', lw: 3, life: 0.2, max: 0.2 });
+        Sound.play('blink');
+        break;
+      case 'strikeHit': // every cut opens, one after another along the parasite
         Draw.shake(8);
-        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: ev.r * 1.3, color: '#ffd9a0', alpha: 0.85, life: 0.25, max: 0.25 });
-        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: ev.r * 1.5, color: '#ffffff', lw: 7, life: 0.35, max: 0.35 });
-        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 4, r1: ev.r * 2.2, color: '#ff7a3c', lw: 5, life: 0.6, max: 0.6 });
-        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#e2553d', n: 18, spread: ev.r * 1.5, size: 4.2, life: 0.7, max: 0.7 });
-        Draw.fx({ kind: 'pop', x: ev.x + 1, y: ev.y, color: '#ffb020', n: 10, spread: ev.r, size: 3.4, life: 0.55, max: 0.55 });
-        Draw.floatText(ev.x, ev.y - 30, T.ui.rocketHit, '#fff27a', 22);
-        Sound.play('boom', 0.05);
+        ev.cuts.forEach(function (c, i) {
+          var wait = i * 0.045, ang = c.ang + Math.PI / 2 + (i % 2 ? -0.5 : 0.5);
+          Draw.fx({ kind: 'slash', x: c.x, y: c.y, ang: ang, len: ev.r * 2.3, delay: wait, life: 0.42, max: 0.42 });
+          Draw.fx({ kind: 'pop', x: c.x + i, y: c.y, color: i % 2 ? '#ffb020' : '#e2553d', n: 7, spread: ev.r * 1.1, size: 3.2, delay: wait, life: 0.5, max: 0.5 });
+        });
+        // a finishing cross on its head, no wider than the parasite: nothing else is hit
+        var fin = ev.cuts.length * 0.045;
+        Draw.fx({ kind: 'slash', x: ev.x, y: ev.y, ang: 0.8, len: ev.r * 1.5, delay: fin, life: 0.5, max: 0.5 });
+        Draw.fx({ kind: 'slash', x: ev.x, y: ev.y, ang: -0.8, len: ev.r * 1.5, delay: fin + 0.05, life: 0.5, max: 0.5 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#e2553d', n: 10, spread: ev.r * 1.2, size: 3.6, delay: fin + 0.05, life: 0.55, max: 0.55 });
+        Draw.floatText(ev.x, ev.y - 34, T.ui.strikeHit, '#fff27a', 22);
+        Sound.play('slashes', 0.05);
         break;
       case 'leak':
         Draw.fever();
@@ -272,9 +334,21 @@
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 12, r1: 60, color: A.color, lw: 4, life: 0.6, max: 0.6 });
         Sound.play('learn', 0.2);
         break;
+      case 'evolve':
+        var fc = Draw.COLORS[ev.tower.type];
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: ev.tower.r, r1: ev.tower.r + (ev.stage === 3 ? 44 : 28), color: '#fff6c9', lw: ev.stage === 3 ? 6 : 4, life: 0.55, max: 0.55 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: fc, n: ev.stage === 3 ? 18 : 10, spread: ev.stage === 3 ? 46 : 30, size: 4.5, life: 0.7, max: 0.7 });
+        Sound.play('learn');
+        break;
       case 'learned':
         Draw.floatText(ev.x, ev.y - 24, 'Trained: ' + A.name, A.color, 13);
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 40, color: A.color, lw: 3, life: 0.5, max: 0.5 });
+        // the trained cell glows once, in the antigen's colour...
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: (ev.r || 15) * 2.1, color: A.color, alpha: 0.6, life: 0.9, max: 0.9 });
+        // ...and a spell runs to it, under the cells, from each helper T-cell that taught it
+        (ev.helpers || []).forEach(function (h) {
+          Draw.fx({ kind: 'spell', x: h.x, y: h.y, tx: ev.x, ty: ev.y, color: A.color, life: 1.1, max: 1.1 });
+        });
         Sound.play('learn', 0.2);
         break;
       case 'helperLost':
@@ -296,9 +370,19 @@
         Sound.play('split', 0.12);
         break;
       case 'tunnelStart':
-        Draw.floatText(ev.x, ev.y - 26, T.ui.tunnelStart, '#9fd8ff', 14);
-        if (!toldTunnel) { toldTunnel = true; Draw.banner(T.ui.tunnel, '#9fd8ff'); }
+        // a Strep has turned on the wall: straight through a gap, or attacking the cell in its way
+        Draw.floatText(ev.x, ev.y - 26, ev.through ? T.ui.tunnelThrough : T.ui.tunnelBreach, '#9fd8ff', 14);
+        if (!toldTunnel) { toldTunnel = true; Draw.banner(ev.through ? T.ui.tunnel : T.ui.tunnelWall, '#9fd8ff'); }
         Sound.play('dig', 0.3);
+        break;
+      case 'wallBreach': // the wall cell is dead: now it digs
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#f7b9aa', n: 9, spread: 20, size: 3.2, life: 0.5, max: 0.5 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 5, r1: 24, color: '#ff5a3c', lw: 3.5, life: 0.35, max: 0.35 });
+        Draw.floatText(ev.x, ev.y - 26, T.ui.tunnelStart, '#9fd8ff', 14);
+        Sound.play('burst', 0.2);
+        break;
+      case 'wallSaved':
+        Draw.floatText(ev.x, ev.y - 20, T.ui.wallSaved, '#b8f29a', 13);
         break;
       case 'tunnelOpen':
         Draw.floatText(ev.x, ev.y - 26, T.ui.tunnelOpen, '#ff8a6b', 14);
@@ -327,6 +411,53 @@
         Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: Draw.COLORS[ev.tower], n: 10, spread: 26, size: 4, life: 0.6, max: 0.6 });
         Sound.play('lost', 0.3);
         break;
+      case 'cut': {
+        // the cutscene: the ground shakes (Draw does that for as long as it is opening)
+        // and bits of tissue fly up all along the tear, from the middle outward
+        if (ev.first) {
+          Draw.banner(ev.of > 1 ? T.ui.cutTwo : T.ui.cut, '#ff8a6b');
+          Draw.shake(12);
+          Sound.play('rip');
+        }
+        var sp = ev.cut.spine, mid = (sp.length - 1) / 2;
+        sp.forEach(function (p, i) {
+          if (i % 2) return;
+          var wait = (Math.abs(i - mid) / mid) * CTD.RULES.cutOpenTime * 0.6;
+          Draw.fx({ kind: 'pop', x: p.x, y: p.y, color: i % 4 ? '#f7b9aa' : '#c2343f', n: 6, spread: 26, size: 3.6, delay: wait, life: 0.6, max: 0.6 });
+        });
+        App.select(null);
+        break;
+      }
+      case 'cutOpen':
+        Draw.shake(9);
+        if (ev.cut === g.cuts[0]) Draw.banner(g.cuts.length > 1 ? T.ui.cutOpenTwo : T.ui.cutOpen, '#ff8a6b');
+        ev.cut.segs.forEach(function (s) {
+          Draw.fx({ kind: 'ring', x: s.fx, y: s.fy, r0: 6, r1: 30, color: '#ff5a3c', lw: 4, life: 0.45, max: 0.45 });
+        });
+        Sound.play('burst');
+        break;
+      case 'shove':
+        Draw.floatText(ev.x, ev.y - 22, T.ui.shove, '#ffd9a0', 12);
+        break;
+      case 'plug':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 26, r1: 8, color: '#fff3c4', lw: 4, life: 0.3, max: 0.3 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#f3e3a1', n: 10, spread: 24, size: 3.4, life: 0.45, max: 0.45 });
+        Draw.floatText(ev.x, ev.y - 20, T.ui.plug, '#fff3c4', 14);
+        Sound.play('plug');
+        break;
+      case 'plugFall':
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#f3e3a1', n: 8, spread: 30, size: 3, life: 0.6, max: 0.6 });
+        Draw.floatText(ev.x, ev.y - 20, T.ui.plugFall, '#ff9f8a', 14);
+        Sound.play('wash', 0.2);
+        break;
+      case 'cutSealed':
+        Draw.banner(ev.left > 0 ? T.ui.cutSealedOne : T.ui.cutSealed, '#b8f29a');
+        ev.cut.segs.forEach(function (s, i) {
+          Draw.fx({ kind: 'ring', x: s.jx, y: s.jy, r0: 6, r1: 44, color: '#b8f29a', lw: 4, delay: i * 0.08, life: 0.5, max: 0.5 });
+        });
+        Draw.floatText(ev.x, ev.y - 30, T.ui.cutSealedFloat, '#b8f29a', 22);
+        Sound.play('seal');
+        break;
       case 'waveEnd':
         Draw.banner(T.ui.waveClear + ' +' + ev.bonus + ' ATP', '#b8f29a');
         if (ev.hivMutated) Draw.banner(T.ui.hivMutated, '#ff9fc0');
@@ -345,8 +476,26 @@
 
   // ---------------------------------------------------------------- loop
 
+  // If frames keep arriving late in the middle of a wave, draw the playfield a step
+  // less sharply (never below one canvas pixel for each playfield unit). A slow frame
+  // is one that took over 26 ms; a pause of a quarter of a second or more is the tab
+  // being hidden, not the game being slow.
+  var lowRes = 0, slow = 0, calm = 0;
+  function watchSpeed(ms, busy) {
+    if (!busy || ms >= 250) return;
+    if (ms > 26) slow++; else if (slow > 0) slow -= 0.5;
+    if (calm > 0) { calm--; slow = 0; }
+    if (slow >= 45 && backing > 1) {
+      lowRes += 0.5;
+      slow = 0;
+      calm = 120; // let it settle before judging again
+      fit();
+    }
+  }
+
   function frame(ts) {
     var dt = Math.min(0.1, (ts - lastTs) / 1000 || 0);
+    watchSpeed(ts - lastTs, App.g && App.g.inWave && !App.ui.paused && !Modals.isOpen());
     lastTs = ts;
     var g = App.g, ui = App.ui;
     App.time += dt;
@@ -373,6 +522,7 @@
       }
     }
     if (ui.selected && ui.selected.dead) ui.selected = null;
+    if (ui.placing === 'platelet' && !(g && CTD.Injury.anyOpen(g))) App.setPlacing(null); // nothing left to plug
 
     ctx.setTransform(backing, 0, 0, backing, 0, 0);
     Draw.render(ctx, g, ui, Modals.isOpen() || ui.paused ? 0 : dt, App.time);
@@ -414,6 +564,21 @@
     return best;
   }
 
+  // Platelets on the stretch of the cut at p. Says why not, if it cannot be done.
+  function plugAt(g, p, touch) {
+    var slop = touch ? 22 / (App.ui.fieldScale || 1) : 6;
+    var s = CTD.Injury.segAt(g, p.x, p.y, slop), why = null;
+    if (!s) why = T.ui.plugMiss;
+    else if (s.plug > 0) why = T.ui.plugDone;
+    else if (g.atp < CTD.RULES.plateletCost) why = 'Not enough ATP';
+    if (why) {
+      Sound.play('nope');
+      Draw.floatText(p.x, p.y, why, '#ff8a6b', 14);
+      return false;
+    }
+    return CTD.Injury.plug(g, s);
+  }
+
   function onMove(ev) {
     var p = toField(ev);
     App.ui.hover.x = p.x;
@@ -428,6 +593,12 @@
     if (ev.button === 2) { App.setPlacing(null); App.select(null); return; }
     onMove(ev);
     var p = toField(ev);
+    var touch = ev.pointerType === 'touch';
+    if (ui.placing === 'platelet') {
+      // like the single-use cells: it stays picked with a mouse, and is put down after one with a finger
+      if (plugAt(g, p, touch) && (ui.layout !== 'desk' || touch)) App.setPlacing(null);
+      return;
+    }
     if (ui.placing) {
       var type = ui.placing;
       var t = Game.place(g, type, p.x, p.y);
@@ -435,8 +606,11 @@
         Sound.play('place');
         Draw.fx({ kind: 'ring', x: t.x, y: t.y, r0: t.r, r1: t.r + 16, color: '#fff', lw: 3, life: 0.3, max: 0.3 });
         // single-use cells stay selected so several can be dropped in a row;
-        // for the others, hold Shift to keep placing the same cell
-        var keep = ev.shiftKey || CTD.TOWERS[type].consumable;
+        // for the others, hold Shift to keep placing the same cell.
+        // On a phone, or with a finger, it is one cell per tap on the shop: a stray
+        // second touch would otherwise spend ATP on a cell nobody meant to place.
+        var mobile = ui.layout !== 'desk' || ev.pointerType === 'touch';
+        var keep = !mobile && (ev.shiftKey || CTD.TOWERS[type].consumable);
         if (!keep || g.atp < CTD.TOWERS[type].cost) App.setPlacing(null);
       } else {
         Sound.play('nope');
@@ -445,7 +619,14 @@
       }
       return;
     }
-    App.select(towerAt(g, p.x, p.y, ev.pointerType === 'touch'));
+    var hit = towerAt(g, p.x, p.y, touch);
+    // nothing picked in the shop: a click on an open stretch of the cut plugs it
+    if (!hit && CTD.Injury.segAt(g, p.x, p.y, touch ? 22 / (ui.fieldScale || 1) : 0)) {
+      App.select(null);
+      plugAt(g, p, touch);
+      return;
+    }
+    App.select(hit);
   }
 
   function onKey(ev) {
@@ -531,9 +712,14 @@
     App.ui.touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     // text drawn on the playfield shrinks with it, so make it bigger to compensate
     Draw.setTextScale(Math.max(1, Math.min(1.6, 0.85 / k)));
-    backing = Math.max(1, Math.min(3, Math.ceil(k * (window.devicePixelRatio || 1) * 2) / 2));
-    canvas.width = CTD.W * backing;
-    canvas.height = CTD.H * backing;
+    // (lowRes: steps taken down from full sharpness because this device could not keep up)
+    var want = Math.max(1, Math.min(3, Math.ceil(k * (window.devicePixelRatio || 1) * 2) / 2) - lowRes);
+    if (want !== backing || canvas.width !== CTD.W * want) {
+      backing = want;
+      canvas.width = CTD.W * backing;
+      canvas.height = CTD.H * backing;
+      Draw.setBacking(backing);
+    }
   }
 
   function boot() {

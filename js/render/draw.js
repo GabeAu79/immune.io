@@ -419,8 +419,710 @@
 
   // Eosinophil: salmon pink, red granules, and the two-lobed nucleus it is known for
   // (worn on top, like a bow).
-  function eosinophilBody(ctx, x, y, r, t, aim, busy) {
-    var i, a;
+  // ---------------------------------------------------------------- upgrade looks
+  //
+  // A cell changes its look as it is upgraded (Towers.look, `forms` in data/towers.js):
+  // look.stage 1 as placed, 2 with some details, 3 its final form; look.attack and
+  // look.support for the cells that do both jobs. Everything here is drawn in the
+  // cell's own colours, and none of it changes what the cell does.
+  var NOLOOK = { stage: 1, attack: false, support: false, kit: false };
+  Draw.looks = true; // false: every cell is drawn as placed, whatever its upgrades
+
+  // A line with an ink edge.
+  function cord(ctx, color, w) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = w + 2.6;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.lineWidth = w;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function sparkle(ctx, x, y, s, color) {
+    ctx.beginPath();
+    for (var i = 0; i < 8; i++) {
+      var a = (i / 8) * TAU - Math.PI / 2, d = i % 2 ? s * 0.38 : s;
+      if (i) ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d); else ctx.moveTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+    }
+    ctx.closePath();
+    paint(ctx, color, 1.2);
+  }
+
+  // The macrophage's big mouth (its attack upgrades), with teeth.
+  function bigMouth(ctx, x, y, r, kind) {
+    if (faceOverride) { mouth(ctx, x, y, r, kind); return; }
+    var w, h, my, i;
+    if (kind === 'flat') {
+      // chewing, mouth shut: a wide wavy line
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.5, y + r * 0.46);
+      ctx.quadraticCurveTo(x - r * 0.25, y + r * 0.36, x, y + r * 0.46);
+      ctx.quadraticCurveTo(x + r * 0.25, y + r * 0.56, x + r * 0.5, y + r * 0.46);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = INK;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      return;
+    }
+    ctx.beginPath();
+    if (kind === 'wide' || kind === 'open') {
+      w = r * (kind === 'wide' ? 0.6 : 0.46);
+      h = r * (kind === 'wide' ? 0.5 : 0.36);
+      my = y + r * 0.42;
+      ctx.ellipse(x, my, w, h, 0, 0, TAU);
+    } else {
+      // a grin from ear to ear
+      w = r * 0.56;
+      h = r * 0.42;
+      my = y + r * 0.22;
+      ctx.ellipse(x, my, w, h, 0, 0, Math.PI);
+      ctx.closePath();
+    }
+    paint(ctx, '#7a1f1f', 2);
+    var full = kind === 'wide' || kind === 'open';
+    if (!full) {
+      ctx.beginPath();
+      ctx.ellipse(x, my + h * 0.66, w * 0.42, h * 0.26, 0, 0, TAU);
+      ctx.fillStyle = '#e8707a';
+      ctx.fill();
+    }
+    // teeth
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.2;
+    for (i = -1; i <= 1; i += 2) {
+      var tx = x + i * w * 0.38, top = full ? my - h * 0.86 : my;
+      ctx.beginPath();
+      ctx.moveTo(tx - w * 0.17, top);
+      ctx.lineTo(tx + w * 0.17, top);
+      ctx.lineTo(tx, top + h * 0.44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (kind === 'wide') {
+        ctx.beginPath();
+        ctx.moveTo(tx - w * 0.15, my + h * 0.86);
+        ctx.lineTo(tx + w * 0.15, my + h * 0.86);
+        ctx.lineTo(tx, my + h * 0.46);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }
+
+  // `n` antibodies in a ring, pointing outwards, in one stroke.
+  function antibodyRing(ctx, x, y, rad, n, phase, len, color, lw) {
+    ctx.beginPath();
+    for (var m = 0; m < n; m++) {
+      var a = (m / n) * TAU + phase, c = Math.cos(a), sn = Math.sin(a);
+      var px = x + c * rad, py = y + sn * rad, mx = px + c * len * 0.55, my = py + sn * len * 0.55;
+      ctx.moveTo(px, py);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(mx + Math.cos(a - 0.7) * len * 0.5, my + Math.sin(a - 0.7) * len * 0.5);
+      ctx.moveTo(mx, my);
+      ctx.lineTo(mx + Math.cos(a + 0.7) * len * 0.5, my + Math.sin(a + 0.7) * len * 0.5);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  // The parts of a look that never move, by cell and part. For a cell on the playfield
+  // each is drawn once and kept as a picture (see gear), since a whole army in its
+  // final form would otherwise cost a lot of drawing every frame. The few parts that
+  // do move (signals, a headband's tails, motes, the plasma cell's outer ring) are
+  // drawn in Draw.tower.
+  //   has(look)                : does this look have the part?
+  //   box(look)                : how far it reaches, in cell radii: [left, right, top, bottom]
+  //   draw(ctx, x, y, r, look) : draw it, for a cell of radius r at (x, y)
+  function atLeast(n) { return function (look) { return look.stage >= n; }; }
+  function plasmaSize(look) { return look.stage >= 3 ? 1.22 : 1; } // a plasma cell is bigger...
+  function plasmaFace(look) { return look.stage >= 3 ? 1.1 : 1; } // ...and so is its face
+  function hasKit(look) { return look.kit; }
+  var GEAR = {
+    macrophage: {
+      // presenting: an antenna, to broadcast what it has eaten
+      antenna: {
+        has: function (look) { return look.support; },
+        box: function () { return [-0.05, 0.88, -2.02, -0.7]; },
+        draw: function (ctx, x, y, r) {
+          ctx.beginPath();
+          ctx.moveTo(x + r * 0.22, y - r * 0.8);
+          ctx.quadraticCurveTo(x + r * 0.1, y - r * 1.45, x + r * 0.55, y - r * 1.72);
+          cord(ctx, COLORS.macrophage, 2.4);
+          ctx.beginPath();
+          ctx.arc(x + r * 0.55, y - r * 1.72, r * 0.2, 0, TAU);
+          paint(ctx, '#e8962a', 2);
+        }
+      },
+      // attack: the grin it wears when it is not eating
+      grin: {
+        has: function (look) { return look.attack; },
+        box: function () { return [-0.64, 0.64, 0.14, 0.72]; },
+        draw: function (ctx, x, y, r) { bigMouth(ctx, x, y, r, 'smile'); }
+      }
+    },
+    eosinophil: {
+      // support: a big scroll of remedies across its back
+      scroll: {
+        has: function (look) { return look.support; },
+        box: function () { return [-1.78, 1.78, -0.78, 1.2]; },
+        draw: function (ctx, x, y, r) {
+          ctx.save();
+          ctx.translate(x, y + r * 0.2);
+          ctx.rotate(0.33);
+          ctx.beginPath();
+          ctx.moveTo(-r * 1.68, 0);
+          ctx.lineTo(r * 1.68, 0);
+          cord(ctx, '#5e3d94', 3.4);
+          ctx.beginPath();
+          ctx.roundRect(-r * 1.46, -r * 0.33, r * 2.92, r * 0.66, r * 0.12);
+          paint(ctx, '#fff1e0', 2.4);
+          ctx.fillStyle = '#d9432f';
+          ctx.fillRect(-r * 1.3, -r * 0.33 + 1.2, r * 0.17, r * 0.66 - 2.4);
+          ctx.fillRect(r * 1.13, -r * 0.33 + 1.2, r * 0.17, r * 0.66 - 2.4);
+          ctx.restore();
+        }
+      },
+      // attack: a ninja's headband (its tails are drawn by eosinophilBody)...
+      band: {
+        has: function (look) { return look.attack; },
+        box: function () { return [-1.0, 1.1, -0.88, -0.3]; },
+        draw: function (ctx, x, y, r) {
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.87, y - r * 0.5);
+          ctx.quadraticCurveTo(x, y - r * 0.84, x + r * 0.87, y - r * 0.5);
+          cord(ctx, '#5e3d94', 3.4);
+          ctx.beginPath();
+          ctx.arc(x + r * 0.87, y - r * 0.5, r * 0.14, 0, TAU);
+          paint(ctx, '#5e3d94', 1.8);
+        }
+      },
+      // with everything (attack and support): a ninja master's mask over the whole of
+      // the lower face, its top edge rising from each cheek to a point under the eyes
+      mask: {
+        has: function (look) { return look.attack && look.support; },
+        box: function () { return [-1.05, 1.05, 0.04, 1.06]; },
+        draw: function (ctx, x, y, r) {
+          var side = Math.asin(0.24);
+          ctx.beginPath();
+          ctx.arc(x, y, r, side, Math.PI - side);
+          ctx.lineTo(x, y + r * 0.1);
+          ctx.closePath();
+          paint(ctx, '#5e3d94', 2.2);
+          // the folds of the cloth
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.62, y + r * 0.46);
+          ctx.quadraticCurveTo(x, y + r * 0.3, x + r * 0.62, y + r * 0.46);
+          ctx.moveTo(x - r * 0.42, y + r * 0.72);
+          ctx.quadraticCurveTo(x, y + r * 0.6, x + r * 0.42, y + r * 0.72);
+          ctx.lineWidth = 1.5;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = '#8e63c7';
+          ctx.stroke();
+        }
+      },
+      // ...and a kunai in its hand, held point down
+      kunai: {
+        has: function (look) { return look.attack; },
+        box: function () { return [-2.16, -0.72, 0.1, 1.3]; },
+        draw: function (ctx, x, y, r) {
+          var hx = x - r * 1.06, hy = y + r * 0.44, c = -0.82, sn = 0.57; // the way the blade points
+          function at(along, side) { return [hx + c * along * r - sn * side * r, hy + sn * along * r + c * side * r]; }
+          var q = at(-0.36, 0);
+          ctx.beginPath();
+          ctx.arc(q[0], q[1], r * 0.12, 0, TAU);
+          ctx.lineWidth = 3.6;
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = '#b9a6d9';
+          ctx.stroke();
+          ctx.beginPath();
+          q = at(-0.24, 0); ctx.moveTo(q[0], q[1]);
+          q = at(0.22, 0); ctx.lineTo(q[0], q[1]);
+          cord(ctx, '#5e3d94', 2.6);
+          ctx.beginPath();
+          q = at(0.2, 0); ctx.moveTo(q[0], q[1]);
+          q = at(0.5, 0.25); ctx.lineTo(q[0], q[1]);
+          q = at(1.2, 0); ctx.lineTo(q[0], q[1]);
+          q = at(0.5, -0.25); ctx.lineTo(q[0], q[1]);
+          ctx.closePath();
+          paint(ctx, '#efe8fa', 1.8);
+          ctx.beginPath();
+          q = at(0.3, 0); ctx.moveTo(q[0], q[1]);
+          q = at(1.05, 0); ctx.lineTo(q[0], q[1]);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#b9a6d9';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(hx, hy, r * 0.2, 0, TAU);
+          paint(ctx, COLORS.eosinophil, 2);
+        }
+      }
+    },
+    nk: {
+      // a trooper: war paint under the eyes and a helmet. A commando: its stripes, and
+      // a bandolier of granules.
+      kit: {
+        has: atLeast(2),
+        box: function (look) { return [-1.14, 1.14, -1.34, look.stage >= 3 ? 1.0 : 0.36]; },
+        draw: function (ctx, x, y, r, look) {
+          var q;
+          if (look.stage >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(x - r * 0.94, y + r * 0.34);
+            ctx.lineTo(x + r * 0.57, y + r * 0.82);
+            cord(ctx, '#6b1711', 3.6);
+            for (q = 1; q <= 4; q++) {
+              ctx.beginPath();
+              ctx.arc(x - r * 0.94 + r * 1.51 * q / 5, y + r * 0.34 + r * 0.48 * q / 5, r * 0.105, 0, TAU);
+              paint(ctx, '#ffb3a8', 1.2);
+            }
+          }
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = '#8f2018';
+          ctx.beginPath();
+          for (q = -1; q <= 1; q += 2) {
+            ctx.moveTo(x + q * r * 0.2, y + r * 0.25);
+            ctx.lineTo(x + q * r * 0.52, y + r * 0.25);
+          }
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(x, y - r * 0.62, r * 1.02, r * 0.66, 0, Math.PI, TAU);
+          ctx.closePath();
+          paint(ctx, '#8f2018', 2.6);
+          ctx.beginPath();
+          ctx.ellipse(x, y - r * 0.62, r * 0.8, r * 0.48, 0, Math.PI + 0.35, Math.PI + 1.0);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - r * 1.06, y - r * 0.62);
+          ctx.lineTo(x + r * 1.06, y - r * 0.62);
+          cord(ctx, '#b53a30', 2);
+          if (look.stage >= 3) {
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = '#ffb3a8';
+            ctx.beginPath();
+            for (q = 0; q < 2; q++) {
+              ctx.moveTo(x - r * 0.2, y - r * (1.1 - q * 0.16));
+              ctx.lineTo(x, y - r * (0.98 - q * 0.16));
+              ctx.lineTo(x + r * 0.2, y - r * (1.1 - q * 0.16));
+            }
+            ctx.stroke();
+          }
+        }
+      }
+    },
+    dc: {
+      // the head librarian: hair in a bun, with a pencil through it
+      bun: {
+        has: atLeast(3),
+        box: function () { return [-0.72, 0.72, -1.46, -0.5]; },
+        draw: function (ctx, x, y, r) {
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.6, y - r * 1.32);
+          ctx.lineTo(x + r * 0.6, y - r * 0.82);
+          cord(ctx, '#ffe9a8', 1.8);
+          ctx.beginPath();
+          ctx.arc(x, y - r * 0.95, r * 0.4, 0, TAU);
+          paint(ctx, '#1d8f7a', 2.4);
+          ctx.beginPath();
+          ctx.arc(x, y - r * 0.95, r * 0.22, Math.PI * 1.1, Math.PI * 1.9);
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = '#0f5e50';
+          ctx.stroke();
+        }
+      },
+      // a bookworm: round glasses, and a book under one arm. The head librarian keeps
+      // her glasses on a chain, and has a pile of books beside her.
+      kit: {
+        has: atLeast(2),
+        box: function (look) { return [look.stage >= 3 ? -1.5 : -0.64, 1.46, -0.44, 1.34]; },
+        draw: function (ctx, x, y, r, look) {
+          var gx = r * 0.288, gy = y - r * 0.096, gr = r * 0.285, q;
+          if (look.stage >= 3) {
+            ctx.beginPath();
+            ctx.rect(x - r * 1.42, y + r * 0.84, r * 0.8, r * 0.24);
+            paint(ctx, '#1d8f7a', 1.8);
+            ctx.beginPath();
+            ctx.rect(x - r * 1.34, y + r * 0.6, r * 0.68, r * 0.24);
+            paint(ctx, '#8fe0d0', 1.8);
+            ctx.fillStyle = '#fff6da';
+            ctx.fillRect(x - r * 0.78, y + r * 0.87, r * 0.13, r * 0.18);
+            ctx.fillRect(x - r * 0.8, y + r * 0.63, r * 0.11, r * 0.18);
+          }
+          ctx.beginPath();
+          ctx.arc(x - gx, gy, gr, 0, TAU);
+          ctx.moveTo(x + gx + gr, gy);
+          ctx.arc(x + gx, gy, gr, 0, TAU);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.fill();
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = '#083d34';
+          ctx.stroke();
+          if (look.stage >= 3) {
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#ffe9a8';
+            ctx.beginPath();
+            for (q = -1; q <= 1; q += 2) {
+              ctx.moveTo(x + q * (gx + gr), gy);
+              ctx.quadraticCurveTo(x + q * r * 0.86, y + r * 0.42, x + q * r * 0.46, y + r * 0.6);
+            }
+            ctx.stroke();
+          }
+          ctx.save();
+          ctx.translate(x + r * 0.86, y + r * 0.74);
+          ctx.rotate(0.28);
+          ctx.beginPath();
+          ctx.rect(-r * 0.33, -r * 0.42, r * 0.66, r * 0.84);
+          paint(ctx, '#1d8f7a', 2);
+          ctx.fillStyle = '#0f5e50';
+          ctx.fillRect(-r * 0.33 + 1, -r * 0.42 + 1, r * 0.15, r * 0.84 - 2);
+          ctx.fillStyle = '#fff6da';
+          ctx.fillRect(-r * 0.08, -r * 0.24, r * 0.3, r * 0.2);
+          ctx.restore();
+        }
+      }
+    },
+    helperT: {
+      // the archmage's cape
+      cape: {
+        has: atLeast(3),
+        box: function () { return [-1.0, 1.0, 0.04, 1.38]; },
+        draw: function (ctx, x, y, r) {
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.92, y + r * 0.1);
+          ctx.lineTo(x - r * 0.84, y + r * 1.26);
+          ctx.quadraticCurveTo(x - r * 0.42, y + r * 1.08, x, y + r * 1.3);
+          ctx.quadraticCurveTo(x + r * 0.42, y + r * 1.08, x + r * 0.84, y + r * 1.26);
+          ctx.lineTo(x + r * 0.92, y + r * 0.1);
+          ctx.closePath();
+          paint(ctx, '#2f6fc4', 2.4);
+        }
+      },
+      // an apprentice mage: the pointed hat. The archmage's has a star.
+      hat: {
+        has: atLeast(2),
+        box: function () { return [-1.1, 1.1, -1.9, -0.4]; },
+        draw: function (ctx, x, y, r, look) {
+          ctx.beginPath();
+          ctx.ellipse(x, y - r * 0.66, r * 1.02, r * 0.21, 0, 0, TAU);
+          paint(ctx, '#2f6fc4', 2.4);
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.58, y - r * 0.72);
+          ctx.quadraticCurveTo(x - r * 0.12, y - r * 1.3, x + r * 0.4, y - r * 1.8);
+          ctx.quadraticCurveTo(x + r * 0.34, y - r * 1.2, x + r * 0.58, y - r * 0.72);
+          ctx.quadraticCurveTo(x, y - r * 0.56, x - r * 0.58, y - r * 0.72);
+          paint(ctx, '#2f6fc4', 2.4);
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.5, y - r * 0.8);
+          ctx.quadraticCurveTo(x, y - r * 0.66, x + r * 0.5, y - r * 0.8);
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = '#bfe0ff';
+          ctx.stroke();
+          if (look.stage >= 3) sparkle(ctx, x + r * 0.06, y - r * 1.14, r * 0.2, '#fff6c9');
+        }
+      },
+      // ...and the archmage's staff, with a glowing orb
+      staff: {
+        has: atLeast(3),
+        box: function () { return [0.76, 1.84, -1.5, 1.22]; },
+        draw: function (ctx, x, y, r) {
+          var sx = x + r * 1.3;
+          ctx.beginPath();
+          ctx.moveTo(sx, y + r * 1.1);
+          ctx.lineTo(sx, y - r * 0.7);
+          cord(ctx, '#1f4e96', 2.2);
+          ctx.beginPath();
+          ctx.arc(sx, y - r * 0.95, r * 0.5, 0, TAU);
+          ctx.fillStyle = 'rgba(159, 216, 255, 0.36)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(sx, y - r * 0.95, r * 0.27, 0, TAU);
+          paint(ctx, '#d4f0ff', 2);
+        }
+      }
+    },
+    bcell: {
+      // a germ buster: an antibody pack on its back...
+      pack: {
+        has: hasKit,
+        box: function (look) { var f = plasmaSize(look); return [-f - 0.5, -f + 0.56, -0.8, 0.66]; },
+        draw: function (ctx, x, y, r, look) {
+          var rr = r * plasmaSize(look);
+          ctx.beginPath();
+          ctx.roundRect(x - rr - r * 0.42, y - r * 0.72, r * 0.9, r * 1.3, r * 0.2);
+          paint(ctx, '#b86a1c', 2.4);
+          ctx.beginPath();
+          ctx.arc(x - rr - r * 0.14, y - r * 0.36, r * 0.14, 0, TAU);
+          paint(ctx, '#ffd27a', 1.4);
+          ctx.fillStyle = '#8a4d12';
+          ctx.fillRect(x - rr - r * 0.3, y + r * 0.05, r * 0.3, r * 0.1);
+          ctx.fillRect(x - rr - r * 0.3, y + r * 0.25, r * 0.3, r * 0.1);
+        }
+      },
+      // ...and goggles, over its eyes (which show through them)
+      goggles: {
+        has: hasKit,
+        box: function (look) { var f = plasmaSize(look); return [-f * 1.1 - 0.06, f * 1.1 + 0.06, -0.66, 0.4]; },
+        draw: function (ctx, x, y, r, look) {
+          var fr = r * plasmaFace(look), edge = r * plasmaSize(look) * (look.stage >= 3 ? 1.07 : 0.99);
+          var ex = fr * 0.36, ey = y - fr * 0.12, lr = fr * 0.32, q;
+          ctx.beginPath();
+          ctx.moveTo(x - edge, ey);
+          ctx.lineTo(x - ex - lr, ey);
+          ctx.moveTo(x + ex + lr, ey);
+          ctx.lineTo(x + edge, ey);
+          ctx.lineCap = 'butt';
+          ctx.lineWidth = 5.4;
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = '#8a4d12';
+          ctx.stroke();
+          for (q = -1; q <= 1; q += 2) {
+            ctx.beginPath();
+            ctx.arc(x + q * ex, ey, lr, 0, TAU);
+            ctx.fillStyle = 'rgba(255, 190, 70, 0.4)';
+            ctx.fill();
+            cord(ctx, '#e39a35', 2.2);
+            ctx.beginPath();
+            ctx.arc(x + q * ex, ey, lr * 0.62, Math.PI * 1.1, Math.PI * 1.45);
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.stroke();
+          }
+        }
+      }
+    },
+    killerT: {
+      // a field agent: collar and tie...
+      suit: {
+        has: atLeast(2),
+        box: function () { return [-0.52, 0.52, 0.62, 1.42]; },
+        draw: function (ctx, x, y, r) {
+          for (var q = -1; q <= 1; q += 2) {
+            ctx.beginPath();
+            ctx.moveTo(x + q * r * 0.44, y + r * 0.85);
+            ctx.lineTo(x + q * r * 0.04, y + r * 0.7);
+            ctx.lineTo(x + q * r * 0.14, y + r * 0.98);
+            ctx.closePath();
+            paint(ctx, '#fff', 1.6);
+          }
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.1, y + r * 0.74);
+          ctx.lineTo(x + r * 0.1, y + r * 0.74);
+          ctx.lineTo(x + r * 0.07, y + r * 0.88);
+          ctx.lineTo(x + r * 0.15, y + r * 1.2);
+          ctx.lineTo(x, y + r * 1.34);
+          ctx.lineTo(x - r * 0.15, y + r * 1.2);
+          ctx.lineTo(x - r * 0.07, y + r * 0.88);
+          ctx.closePath();
+          paint(ctx, '#12183f', 1.6);
+        }
+      },
+      // ...and a hat, pulled down low
+      hat: {
+        has: atLeast(2),
+        box: function () { return [-1.32, 1.32, -1.46, -0.36]; },
+        draw: function (ctx, x, y, r) {
+          ctx.beginPath();
+          ctx.ellipse(x, y - r * 0.6, r * 1.22, r * 0.2, 0, 0, TAU);
+          paint(ctx, '#1c2560', 2.4);
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.68, y - r * 0.64);
+          ctx.lineTo(x - r * 0.54, y - r * 1.22);
+          ctx.quadraticCurveTo(x - r * 0.27, y - r * 1.4, x, y - r * 1.2);
+          ctx.quadraticCurveTo(x + r * 0.27, y - r * 1.4, x + r * 0.54, y - r * 1.22);
+          ctx.lineTo(x + r * 0.68, y - r * 0.64);
+          ctx.quadraticCurveTo(x, y - r * 0.5, x - r * 0.68, y - r * 0.64);
+          paint(ctx, '#1c2560', 2.4);
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.64, y - r * 0.78);
+          ctx.quadraticCurveTo(x, y - r * 0.63, x + r * 0.64, y - r * 0.78);
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = '#8fa0ff';
+          ctx.stroke();
+        }
+      },
+      // a secret agent: dark glasses...
+      shades: {
+        has: atLeast(3),
+        box: function () { return [-1.04, 1.04, -0.48, 0.22]; },
+        draw: function (ctx, x, y, r) {
+          var ey = y - r * 0.12, ew = r * 0.36, er = r * 0.27;
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.96, ey - er * 0.35);
+          ctx.lineTo(x + r * 0.96, ey - er * 0.35);
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+          for (var q = -1; q <= 1; q += 2) {
+            ctx.beginPath();
+            ctx.ellipse(x + q * ew, ey, er * 1.3, er * 1.05, 0, 0, TAU);
+            paint(ctx, '#0b1030', 2);
+            ctx.beginPath();
+            ctx.moveTo(x + q * ew - er * 0.7, ey - er * 0.1);
+            ctx.lineTo(x + q * ew - er * 0.2, ey - er * 0.6);
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = 'rgba(190, 205, 255, 0.75)';
+            ctx.stroke();
+          }
+        }
+      },
+      // ...and a silver rail gun, held in front of it at chest height. Drawn pointing
+      // right from where it is held (GUN_Y below the cell's middle): Draw.tower turns
+      // it to wherever the cell is aiming. v 'flip': upside down, for when it points
+      // left, so that its vents and the hand under it stay underneath.
+      cannon: {
+        has: atLeast(3),
+        box: function () { return [-0.42, 2.02, -0.5, 0.5]; },
+        draw: function (ctx, x, y, r, look, v) {
+          ctx.save();
+          ctx.translate(x, y);
+          if (v === 'flip') ctx.scale(1, -1);
+          // the two rails, and the blue line of the charge between them
+          ctx.fillStyle = '#39b6ff';
+          ctx.fillRect(r * 1.0, -r * 0.035, r * 0.78, r * 0.07);
+          ctx.beginPath();
+          ctx.rect(r * 1.0, -r * 0.27, r * 0.9, r * 0.15);
+          ctx.rect(r * 1.0, r * 0.12, r * 0.9, r * 0.15);
+          paint(ctx, '#aeb5c4', 1.8);
+          // the stock, then the body
+          ctx.beginPath();
+          ctx.roundRect(-r * 0.32, -r * 0.2, r * 0.44, r * 0.4, r * 0.08);
+          paint(ctx, '#8d95a6', 2);
+          ctx.beginPath();
+          ctx.roundRect(0, -r * 0.32, r * 1.08, r * 0.64, r * 0.12);
+          paint(ctx, '#c9ced8', 2.4);
+          ctx.fillStyle = '#eef1f6';
+          ctx.fillRect(r * 0.1, -r * 0.24, r * 0.88, r * 0.09);
+          // three slanted vents
+          ctx.beginPath();
+          for (var i = 0; i < 3; i++) {
+            var vx = r * (0.34 + i * 0.22);
+            ctx.moveTo(vx, r * 0.22);
+            ctx.lineTo(vx + r * 0.1, r * 0.22);
+            ctx.lineTo(vx + r * 0.19, -r * 0.04);
+            ctx.lineTo(vx + r * 0.09, -r * 0.04);
+            ctx.closePath();
+          }
+          paint(ctx, '#39b6ff', 1.2);
+          // the hand that holds it
+          ctx.beginPath();
+          ctx.arc(r * 0.16, r * 0.3, r * 0.2, 0, TAU);
+          paint(ctx, COLORS.killerT, 2);
+          ctx.restore();
+        }
+      }
+    }
+  };
+
+  // Several parts in one picture, so that a cell's whole outfit is a single copy.
+  // Parts that belong behind the cell are drawn first and the cell's own shape is then
+  // cut out of them (`cut`: makes that shape as the current path), which leaves just
+  // what shows around it: the picture can then go on top of the cell. Only for pictures.
+  function outfit(behind, front, cut) {
+    function each(list, look, v, fn) {
+      for (var i = 0; i < list.length; i++) if (list[i].has(look, v)) fn(list[i]);
+    }
+    return {
+      has: function (look, v) {
+        var any = false;
+        each(behind.concat(front), look, v, function () { any = true; });
+        return any;
+      },
+      box: function (look, v) {
+        var b = [Infinity, -Infinity, Infinity, -Infinity];
+        each(behind.concat(front), look, v, function (G) {
+          var o = G.box(look);
+          b = [Math.min(b[0], o[0]), Math.max(b[1], o[1]), Math.min(b[2], o[2]), Math.max(b[3], o[3])];
+        });
+        return b;
+      },
+      draw: function (ctx, x, y, r, look, v) {
+        var back = false;
+        each(behind, look, v, function (G) { G.draw(ctx, x, y, r, look); back = true; });
+        if (back) {
+          ctx.globalCompositeOperation = 'destination-out';
+          cut(ctx, x, y, r, look);
+          ctx.fillStyle = '#000';
+          ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        each(front, look, v, function (G) { G.draw(ctx, x, y, r, look); });
+      }
+    };
+  }
+  // (a cell's outline is 3 wide, so its shape reaches 1.5 beyond its radius)
+  function roundCut(ctx, x, y, r) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 1.5, 0, TAU);
+  }
+  GEAR.eosinophil.front = outfit([], [GEAR.eosinophil.mask, GEAR.eosinophil.kunai, GEAR.eosinophil.band]);
+  GEAR.helperT.all = outfit([GEAR.helperT.cape], [GEAR.helperT.hat, GEAR.helperT.staff], roundCut);
+  GEAR.bcell.all = outfit([GEAR.bcell.pack], [GEAR.bcell.goggles], function (ctx, x, y, r, look) {
+    var rr = r * plasmaSize(look);
+    ctx.beginPath();
+    if (look.stage >= 3) ctx.ellipse(x, y, rr * 1.08 + 1.5, rr * 0.92 + 1.5, 0, 0, TAU); else ctx.arc(x, y, rr + 1.5, 0, TAU);
+  });
+  // (v 'bare': its dark glasses are off, for the face it makes on a plague needle or in a cloud)
+  GEAR.killerT.all = outfit([], [{ has: function (look, v) { return look.stage >= 3 && v !== 'bare'; }, box: GEAR.killerT.shades.box, draw: GEAR.killerT.shades.draw }, GEAR.killerT.suit, GEAR.killerT.hat]);
+
+  // The picture of one part of a look (made the first time it is needed).
+  function gearSheet(type, part, r, look, v) {
+    var key = 'gear' + type + part + look.stage + (look.attack ? 'a' : '') + (v || '');
+    var s = sheets[key];
+    if (!s) {
+      var G = GEAR[type][part], b = G.box(look, v);
+      s = sheet(key, 1, (b[1] - b[0]) / 2 * r + 3, function (c) { G.draw(c, 0, 0, r, look, v); }, (b[3] - b[2]) / 2 * r + 3, -(b[0] + b[1]) / 2 * r, -(b[2] + b[3]) / 2 * r);
+    }
+    return s;
+  }
+
+  // Draw one part of a cell's look, if its look has it. sprite: from a picture of it
+  // (cells on the playfield, which are all one size). v: which version of the part, if
+  // it has more than one.
+  function gear(ctx, type, part, x, y, r, look, sprite, v) {
+    var G = GEAR[type][part];
+    if (!G.has(look, v)) return;
+    if (!sprite) { G.draw(ctx, x, y, r, look, v); return; }
+    var s = gearSheet(type, part, r, look, v);
+    // put on whole canvas pixels: a plain copy, with nothing to smooth (the cell stands
+    // still, so being up to half a pixel out does not show)
+    ctx.drawImage(s.c, 0, 0, s.cw, s.ch, (Math.round((x - s.ox) * baseK + baseX) - baseX) / baseK, (Math.round((y - s.oy) * baseK + baseY) - baseY) / baseK, s.w, s.h);
+  }
+
+  // The same for a part that turns about (x, y) to point along `ang`.
+  function gearTurned(ctx, type, part, x, y, r, look, sprite, ang, v) {
+    var G = GEAR[type][part];
+    if (!G.has(look, v)) return;
+    if (sprite) { stampTurned(ctx, gearSheet(type, part, r, look, v), 0, x, y, ang); return; }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    G.draw(ctx, 0, 0, r, look, v);
+    ctx.restore();
+  }
+
+  // A secret agent's rail gun: how far below the cell's middle it is held, and how far
+  // its muzzle is from there, both in cell radii.
+  var GUN_Y = 0.42, GUN_LEN = 1.92;
+
+  // look.attack: a ninja's headband, and a kunai in its hand. look.support: a big
+  // scroll on its back. Both: a mask as well, over its mouth and granules.
+  function eosinophilBody(ctx, x, y, r, t, aim, busy, look, sprite) {
+    var i, a, master = look.attack && look.support;
+    gear(ctx, 'eosinophil', 'scroll', x, y, r, look, sprite);
     for (i = -1; i <= 1; i += 2) {
       ctx.beginPath();
       ctx.ellipse(x + i * r * 0.5, y - r * 0.78, r * 0.44, r * 0.3, i * 0.55 + Math.sin(t * 2.2) * 0.06 * i, 0, TAU);
@@ -430,7 +1132,7 @@
     ctx.arc(x, y, r, 0, TAU);
     paint(ctx, COLORS.eosinophil);
     ctx.fillStyle = '#d9432f';
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < 9 && !master; i++) {
       a = 0.32 + (i / 8) * (Math.PI - 0.64);
       var d = r * (i % 2 ? 0.52 : 0.76);
       ctx.beginPath();
@@ -438,57 +1140,44 @@
       ctx.fill();
     }
     eyes(ctx, x, y, r, aim, busy ? 'angry' : undefined);
-    mouth(ctx, x, y, r, busy ? 'flat' : 'smile');
+    if (!master) mouth(ctx, x, y, r, busy ? 'flat' : 'smile');
+    if (look.attack) {
+      // the tails of the headband, streaming
+      var kx = x + r * 0.87, ky = y - r * 0.5, fl = Math.sin(t * 4.2) * r * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(kx, ky);
+      ctx.quadraticCurveTo(x + r * 1.3, y - r * 0.85 + fl, x + r * 1.7, y - r * 0.62 - fl);
+      ctx.moveTo(kx, ky);
+      ctx.quadraticCurveTo(x + r * 1.3, y - r * 0.35 - fl, x + r * 1.6, y - r * 0.18 + fl);
+      cord(ctx, '#5e3d94', 2.4);
+      gear(ctx, 'eosinophil', 'front', x, y, r, look, sprite);
+    }
   }
 
-  // A rocket granule: a fat red capsule with fins, nose along `ang`. s = scale.
-  function rocketGranule(ctx, x, y, ang, s, flame, time) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(ang);
-    ctx.scale(s, s);
-    if (flame) {
-      var f = 9 + Math.sin(time * 60) * 3;
-      ctx.beginPath();
-      ctx.moveTo(-8, -3.5);
-      ctx.quadraticCurveTo(-8 - f * 1.4, 0, -8, 3.5);
-      ctx.closePath();
-      ctx.fillStyle = '#ffb020';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-8, -2);
-      ctx.quadraticCurveTo(-8 - f * 0.8, 0, -8, 2);
-      ctx.closePath();
-      ctx.fillStyle = '#fff3a0';
-      ctx.fill();
-    }
-    ctx.beginPath();
-    ctx.moveTo(-9, -7); ctx.lineTo(-3, -3.5); ctx.lineTo(-3, 3.5); ctx.lineTo(-9, 7); ctx.lineTo(-7, 0);
-    ctx.closePath();
-    paint(ctx, '#8e63c7', 1.8);
-    ctx.beginPath();
-    ctx.moveTo(-7, -4.5);
-    ctx.lineTo(4, -4.5);
-    ctx.quadraticCurveTo(12, -3.5, 13, 0);
-    ctx.quadraticCurveTo(12, 3.5, 4, 4.5);
-    ctx.lineTo(-7, 4.5);
-    ctx.closePath();
-    paint(ctx, '#e2553d', 2);
-    ctx.beginPath();
-    ctx.arc(3, -1.4, 1.5, 0, TAU);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.fill();
-    ctx.restore();
+  // An eosinophil as it looked the moment it flash-stepped away (for its afterimages).
+  function ghostSheet(look) {
+    var r = CTD.TOWERS.eosinophil.radius;
+    return sheets['ghost' + (look.attack ? 'a' : '') + (look.support ? 's' : '')] || sheet('ghost' + (look.attack ? 'a' : '') + (look.support ? 's' : ''), 1, r * 2.18 + 3, function (c) {
+      eosinophilBody(c, 0, 0, r, 0, 0, true, look, false);
+    }, r * 1.25 + 3, 0, 0);
   }
 
   // o: { t (time), aim, flash, dim, plasma, eat (macrophage lunge), sniper (killer T taking aim),
-  //      busy (eosinophil building a rocket),
+  //      look (how its upgrades show: see "upgrade looks" above; nothing = as placed),
+  //      sprite (a cell on the playfield: the fixed parts of its look come from pictures),
+  //      cast (an archmage helper T: the colour of the antigen its staff glows with),
+  //      casting (...and it is at work on that antigen just now: an aura, rising sparks),
+  //      gun, charge (a secret agent killer T: the way its rail gun points, and how far
+  //      along it is in taking aim, 0 to 1),
+  //      busy (eosinophil getting ready to strike a parasite, or striking it),
   //      panic (on a plague needle), woozy (in a plague cloud) }
   Draw.tower = function (ctx, type, x, y, r, o) {
     o = o || {};
-    var t = o.t || 0, aim = o.aim || 0;
+    var t = o.t || 0, aim = o.aim || 0, look = o.look || NOLOOK, stage = look.stage, q;
+    var sprite = !!o.sprite && Draw.sprites; // the fixed parts of its look come from pictures
     ctx.save();
     if (o.dim) ctx.globalAlpha *= 0.55;
+    var alpha = ctx.globalAlpha;
     faceOverride = o.panic ? 'panic' : o.woozy ? 'woozy' : null;
     faceTime = t;
     if (o.panic) {
@@ -511,16 +1200,34 @@
         ctx.translate(-x, -y);
         face = out ? 'wide' : !eat.ate ? 'smile' : Math.sin(p * 26) > 0 ? 'flat' : 'open';
       }
+      if (look.support) {
+        // the antenna, and the signal going out from it
+        gear(ctx, type, 'antenna', x, y, r, look, sprite);
+        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = '#b8651a';
+        for (q = 0; q < 2; q++) {
+          var sp = (t * 0.8 + q * 0.5) % 1, sr = r * (0.34 + sp * 0.5);
+          ctx.globalAlpha = alpha * (1 - sp);
+          ctx.beginPath();
+          ctx.arc(x + r * 0.55, y - r * 1.72, sr, -0.6, 0.6);
+          ctx.moveTo(x + r * 0.55 + Math.cos(Math.PI - 0.6) * sr, y - r * 1.72 + Math.sin(Math.PI - 0.6) * sr);
+          ctx.arc(x + r * 0.55, y - r * 1.72, sr, Math.PI - 0.6, Math.PI + 0.6);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = alpha;
+      }
       blob(ctx, x, y, r, 5, 0.11, t * 1.6);
       paint(ctx, COLORS.macrophage);
       eyes(ctx, x, y, r, aim);
-      mouth(ctx, x, y, r, face);
+      if (!look.attack) mouth(ctx, x, y, r, face);
+      else if (face === 'smile' && !faceOverride) gear(ctx, type, 'grin', x, y, r, look, sprite);
+      else bigMouth(ctx, x, y, r, face);
     } else if (type === 'neutrophil') {
       neutrophilGuy(ctx, x, y + r * 0.12, r * 0.72, { state: 'idle', time: t, dir: aim });
     } else if (type === 'mast') {
       mastBody(ctx, x, y, r, t, aim, 0);
     } else if (type === 'eosinophil') {
-      eosinophilBody(ctx, x, y, r, t, aim, o.busy);
+      eosinophilBody(ctx, x, y, r, t, aim, o.busy, look, sprite);
     } else if (type === 'nk') {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
@@ -532,7 +1239,9 @@
         ctx.fill();
       }
       eyes(ctx, x, y, r, aim, 'angry');
+      gear(ctx, type, 'kit', x, y, r, look, sprite);
     } else if (type === 'dc') {
+      gear(ctx, type, 'bun', x, y, r, look, sprite);
       ctx.beginPath();
       var arms = 7;
       for (var j = 0; j < arms * 2; j++) {
@@ -545,31 +1254,158 @@
       paint(ctx, COLORS.dc);
       eyes(ctx, x, y, r * 0.8, aim);
       mouth(ctx, x, y, r * 0.8, 'smile');
+      gear(ctx, type, 'kit', x, y, r, look, sprite);
     } else if (type === 'helperT') {
+      if (o.casting) {
+        // casting: a glow of the antigen's colour round it
+        ctx.globalAlpha = alpha * (0.2 + 0.1 * Math.sin(t * 6));
+        ctx.beginPath();
+        ctx.arc(x, y, r * (1.75 + 0.1 * Math.sin(t * 6)), 0, TAU);
+        ctx.fillStyle = o.cast;
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+      }
+      if (!sprite) gear(ctx, type, 'cape', x, y, r, look);
       stubs(ctx, x, y, r, 8, t * 0.4);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       paint(ctx, COLORS.helperT);
       eyes(ctx, x, y, r, aim);
       mouth(ctx, x, y, r, 'smile');
-    } else if (type === 'bcell') {
-      var rr = o.plasma ? r * 1.08 : r;
-      for (var m = 0; m < 6; m++) {
-        var aa = (m / 6) * TAU + t * 0.3;
-        antibodyY(ctx, x + Math.cos(aa) * rr, y + Math.sin(aa) * rr, aa, 8, COLORS.antibody, 2.2);
+      if (sprite) gear(ctx, type, 'all', x, y, r, look, true);
+      else {
+        gear(ctx, type, 'hat', x, y, r, look);
+        gear(ctx, type, 'staff', x, y, r, look);
       }
+      if (stage >= 3) {
+        if (o.cast) {
+          // the orb of its staff takes the colour of the antigen it has detected
+          var ox = x + r * 1.3, oy = y - r * 0.95;
+          ctx.globalAlpha = alpha * (o.casting ? 0.5 + 0.25 * Math.sin(t * 9) : 0.42);
+          ctx.beginPath();
+          ctx.arc(ox, oy, r * (o.casting ? 0.62 + 0.1 * Math.sin(t * 9) : 0.5), 0, TAU);
+          ctx.fillStyle = o.cast;
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(ox, oy, r * 0.27, 0, TAU);
+          paint(ctx, mixColor(o.cast, '#ffffff', 0.35), 2);
+        }
+        // motes of light: going round the archmage, or streaming upwards as it casts
+        ctx.beginPath();
+        for (q = 0; q < (o.casting ? 6 : 3); q++) {
+          var mx, my, ms;
+          if (o.casting) {
+            var up = (t * 0.75 + q / 6) % 1;
+            mx = x + (q - 2.5) * r * 0.52 + Math.sin(t * 3 + q * 1.9) * r * 0.12;
+            my = y + r * 1.05 - up * r * 2.9;
+            ms = r * 0.26 * Math.sin(up * Math.PI);
+          } else {
+            var ma = t * 0.9 + q * TAU / 3;
+            mx = x + Math.cos(ma) * r * 1.55;
+            my = y + Math.sin(ma) * r * 1.2 + r * 0.1;
+            ms = r * (0.2 + 0.05 * Math.sin(t * 5 + q * 2));
+          }
+          for (var mi = 0; mi < 8; mi++) {
+            var mb = (mi / 8) * TAU - Math.PI / 2, md = mi % 2 ? ms * 0.38 : ms;
+            if (mi) ctx.lineTo(mx + Math.cos(mb) * md, my + Math.sin(mb) * md); else ctx.moveTo(mx + Math.cos(mb) * md, my + Math.sin(mb) * md);
+          }
+          ctx.closePath();
+        }
+        paint(ctx, o.casting ? mixColor(o.cast, '#ffffff', 0.6) : '#dff1ff', 1.2);
+      }
+    } else if (type === 'bcell') {
+      // look 2, a germ buster: an antibody pack on its back, and goggles.
+      // look 3 (the Plasma Cell upgrade): bigger, with a second ring of glowing antibodies
+      // going round it the other way; it keeps the pack and goggles if it earned them.
+      var plasma = o.plasma || stage >= 3, rr = plasma ? r * 1.22 : r, fr = plasma ? r * 1.1 : r;
+      if (!sprite) gear(ctx, type, 'pack', x, y, r, look);
+      if (stage >= 3) {
+        ctx.beginPath();
+        for (q = 0; q < 8; q++) {
+          var ga = (q / 8) * TAU - t * 0.45, gx = x + Math.cos(ga) * (rr + 17), gy = y + Math.sin(ga) * (rr + 17);
+          ctx.moveTo(gx + 7.5, gy);
+          ctx.arc(gx, gy, 7.5, 0, TAU);
+        }
+        ctx.fillStyle = 'rgba(255, 214, 92, ' + (0.36 + 0.14 * Math.sin(t * 3)) + ')';
+        ctx.fill();
+        antibodyRing(ctx, x, y, rr + 13, 8, -t * 0.45, 9, '#f2a31c', 2.5);
+      }
+      antibodyRing(ctx, x, y, rr, 6, t * 0.3, 8, COLORS.antibody, 2.2);
       ctx.beginPath();
-      if (o.plasma) ctx.ellipse(x, y, rr * 1.08, rr * 0.92, 0, 0, TAU); else ctx.arc(x, y, rr, 0, TAU);
-      paint(ctx, o.plasma ? '#ffe08a' : COLORS.bcell);
-      eyes(ctx, x, y, r, aim);
-      mouth(ctx, x, y, r, 'smile');
+      if (plasma) ctx.ellipse(x, y, rr * 1.08, rr * 0.92, 0, 0, TAU); else ctx.arc(x, y, rr, 0, TAU);
+      paint(ctx, plasma ? '#ffe08a' : COLORS.bcell);
+      eyes(ctx, x, y, fr, aim);
+      mouth(ctx, x, y, fr, 'smile');
+      gear(ctx, type, sprite ? 'all' : 'goggles', x, y, r, look, sprite);
     } else if (type === 'killerT') {
       stubs(ctx, x, y, r, 8, -t * 0.4);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       paint(ctx, COLORS.killerT);
-      eyes(ctx, x, y, r, aim, o.sniper ? 'sniper' : 'angry');
+      // a secret agent has dark glasses instead of eyes (a red glint in one of them when
+      // it takes aim), unless it is making a face
+      var shades = stage >= 3 && !faceOverride;
+      if (!shades) eyes(ctx, x, y, r, aim, o.sniper ? 'sniper' : 'angry');
       mouth(ctx, x, y, r, o.sniper ? 'flat' : 'frown');
+      if (sprite) gear(ctx, type, 'all', x, y, r, look, true, shades ? '' : 'bare');
+      else {
+        if (shades) gear(ctx, type, 'shades', x, y, r, look);
+        gear(ctx, type, 'suit', x, y, r, look);
+        gear(ctx, type, 'hat', x, y, r, look);
+      }
+      if (shades && o.sniper) {
+        ctx.beginPath();
+        ctx.arc(x + r * 0.36 + Math.cos(aim) * r * 0.1, y - r * 0.12 + Math.sin(aim) * r * 0.1, r * 0.09, 0, TAU);
+        ctx.fillStyle = '#ff4d4d';
+        ctx.fill();
+      }
+      if (stage >= 3) {
+        // the rail gun, in front of everything, pointing wherever it is aiming
+        var gun = o.gun === undefined ? aim : o.gun, gc = Math.cos(gun), gs = Math.sin(gun), flip = gc < 0 ? -1 : 1;
+        var gpx = x, gpy = y + r * GUN_Y, charge = o.charge || 0;
+        gearTurned(ctx, type, 'cannon', gpx, gpy, r, look, sprite, gun, flip < 0 ? 'flip' : '');
+        if (charge > 0) {
+          // charging: the vents and the rails glow blue, and sparks gather at the muzzle
+          var beat = 0.5 + 0.5 * Math.sin(t * 16), mx = gpx + gc * r * GUN_LEN, my = gpy + gs * r * GUN_LEN;
+          ctx.globalAlpha = alpha * (0.3 + 0.4 * charge) * (0.7 + 0.3 * beat);
+          ctx.beginPath();
+          for (q = 0; q < 3; q++) {
+            var va = r * (0.48 + q * 0.22), vs = r * 0.09 * flip, vx = gpx + gc * va - gs * vs, vy = gpy + gs * va + gc * vs;
+            ctx.moveTo(vx + r * 0.2, vy);
+            ctx.arc(vx, vy, r * 0.2, 0, TAU);
+          }
+          ctx.fillStyle = '#6fd4ff';
+          ctx.fill();
+          ctx.globalAlpha = alpha * charge;
+          ctx.beginPath();
+          ctx.moveTo(gpx + gc * r * 1.02, gpy + gs * r * 1.02);
+          ctx.lineTo(mx, my);
+          ctx.lineWidth = r * 0.13;
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = '#b8ecff';
+          ctx.stroke();
+          ctx.globalAlpha = alpha * (0.35 + 0.25 * beat);
+          ctx.beginPath();
+          ctx.arc(mx, my, r * (0.22 + 0.34 * charge), 0, TAU);
+          ctx.fillStyle = '#5fc8ff';
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+          // (more of them, and bigger, the nearer it is to firing)
+          ctx.beginPath();
+          for (q = 0; q < Math.round(4 + 6 * charge); q++) {
+            var ph = (t * 1.5 + q * 0.37) % 1, pa = q * 2.4 + t * 0.9, pd = (1 - ph) * r * 1.15, ps = r * (0.05 + 0.08 * ph);
+            ctx.moveTo(mx + Math.cos(pa) * pd + ps, my + Math.sin(pa) * pd);
+            ctx.arc(mx + Math.cos(pa) * pd, my + Math.sin(pa) * pd, ps, 0, TAU);
+          }
+          ctx.fillStyle = '#c8f0ff';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(mx, my, r * (0.08 + 0.18 * charge), 0, TAU);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+      }
     }
     if (o.panic) {
       // sweat flying off
@@ -644,19 +1480,21 @@
     }
   }
 
-  function cellBody(ctx, x, y, r, antigen, phase, boss) {
+  // part: 1 = only the cell itself, 2 = only the viruses moving about inside it
+  // (the sprites keep the two apart); nothing = both.
+  function cellBody(ctx, x, y, r, antigen, phase, boss, part) {
     var A = CTD.ANTIGENS[antigen];
     var parts = boss ? [[-0.42, -0.22, 0.66], [0.42, -0.2, 0.62], [-0.2, 0.36, 0.64], [0.36, 0.34, 0.6]] : [[0, 0, 1]];
     var i, p;
     // outline pass then fill pass, so overlapping lobes merge into one shape
-    for (i = 0; i < parts.length; i++) {
+    for (i = 0; i < parts.length && part !== 2; i++) {
       p = parts[i];
       blob(ctx, x + p[0] * r, y + p[1] * r, p[2] * r, 6, 0.05, phase + i);
       ctx.lineWidth = 6;
       ctx.strokeStyle = INK;
       ctx.stroke();
     }
-    for (i = 0; i < parts.length; i++) {
+    for (i = 0; i < parts.length && part !== 2; i++) {
       p = parts[i];
       blob(ctx, x + p[0] * r, y + p[1] * r, p[2] * r, 6, 0.05, phase + i);
       ctx.fillStyle = '#f4c3a6';
@@ -665,12 +1503,14 @@
     for (i = 0; i < parts.length; i++) {
       p = parts[i];
       var cx = x + p[0] * r, cy = y + p[1] * r, cr = p[2] * r;
-      ctx.beginPath();
-      ctx.arc(cx - cr * 0.25, cy + cr * 0.2, cr * 0.3, 0, TAU);
-      ctx.fillStyle = '#c9788a';
-      ctx.fill();
+      if (part !== 2) {
+        ctx.beginPath();
+        ctx.arc(cx - cr * 0.25, cy + cr * 0.2, cr * 0.3, 0, TAU);
+        ctx.fillStyle = '#c9788a';
+        ctx.fill();
+      }
       // the viruses being built inside
-      for (var k = 0; k < 3; k++) {
+      for (var k = 0; k < 3 && part !== 1; k++) {
         var a = phase * 0.7 + k * 2.1 + i;
         var vx = cx + Math.cos(a) * cr * 0.5, vy = cy + Math.sin(a) * cr * 0.45;
         ctx.beginPath();
@@ -682,7 +1522,7 @@
         ctx.stroke();
       }
     }
-    if (!boss) {
+    if (!boss && part !== 2) {
       // dizzy face
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.8;
@@ -836,7 +1676,7 @@
         ctx.arc(parts[i][0] - parts[i][2] * 0.3, parts[i][1] - parts[i][2] * 0.35, parts[i][2] * 0.28, 0, TAU);
         ctx.fill();
       }
-      scowl(ctx, parts[4][0], parts[4][1] + r * 0.03, r * 0.56);
+      if (!o.noFace) scowl(ctx, parts[4][0], parts[4][1] + r * 0.03, r * 0.56);
     } else if (type === 'ecoli') {
       // a rod with whip-like flagella trailing behind and short hairs (pili) on its sides
       var len = r * 2.2, wid = r * 1.12, bx = x - c * len * 0.46, by = y - s * len * 0.46;
@@ -873,11 +1713,11 @@
         ctx.fill();
         rod(ctx, x - c * off, y - s * off, half, wid, ang);
         ctx.fill();
-        scowl(ctx, x + c * off, y + s * off, r * 0.6);
+        if (!o.noFace) scowl(ctx, x + c * off, y + s * off, r * 0.6);
       } else {
         rod(ctx, x, y, len, wid, ang);
         paint(ctx, A.color, 1.6);
-        scowl(ctx, x + c * len * 0.16, y + s * len * 0.16, r * 0.66);
+        if (!o.noFace) scowl(ctx, x + c * len * 0.16, y + s * len * 0.16, r * 0.66);
       }
     } else if (type === 'tb') {
       // a thin rod in a thick waxy coat
@@ -896,7 +1736,7 @@
         ctx.arc(x + c * (i * tl * 0.2 - tl * 0.02), y + s * (i * tl * 0.2 - tl * 0.02), r * 0.1, 0, TAU);
         ctx.fill();
       }
-      scowl(ctx, x + c * tl * 0.24, y + s * tl * 0.24, r * 0.5);
+      if (!o.noFace) scowl(ctx, x + c * tl * 0.24, y + s * tl * 0.24, r * 0.5);
     } else if (type === 'plague') {
       // a fat dark rod with darker ends (the "safety pin" look), glowing eyes and a needle
       var pl = r * 2.25, pw = r * 1.3;
@@ -957,10 +1797,495 @@
     }
   }
 
-  // o: { phase, shieldFrac, tagged, hpFrac, ang, divide, needle }
+  // ---------------------------------------------------------------- vessel wall cells
+
+  // The outline of a wall cell: a flat slab lying along x, centred on the origin.
+  function slab(ctx, hl, ht) {
+    var c = Math.min(hl, ht);
+    ctx.beginPath();
+    ctx.moveTo(-hl + c, -ht);
+    ctx.lineTo(hl - c, -ht);
+    ctx.quadraticCurveTo(hl, -ht, hl, 0);
+    ctx.quadraticCurveTo(hl, ht, hl - c, ht);
+    ctx.lineTo(-hl + c, ht);
+    ctx.quadraticCurveTo(-hl, ht, -hl, 0);
+    ctx.quadraticCurveTo(-hl, -ht, -hl + c, -ht);
+    ctx.closePath();
+  }
+  var WALL_L = 10.6, WALL_T = 4.8; // half the length and half the thickness of a wall cell
+
+  // A healthy wall cell. k: how much of its length it has grown to (1 = full size).
+  // hurt (0..1) and time: a Strep is killing it. It shakes, reddens and cracks.
+  function wallCell(ctx, c, k, fill, hurt, time) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(c.ang);
+    if (hurt) ctx.translate(Math.sin(time * 43) * (0.5 + hurt), Math.cos(time * 37) * 0.6);
+    if (k < 1) ctx.translate(-WALL_L * (1 - k), 0); // it grows out of the cell behind it
+    slab(ctx, WALL_L * k, WALL_T);
+    ctx.fillStyle = fill || (c.id % 2 ? '#f7b9aa' : '#f3a999');
+    ctx.fill();
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = '#7d1f2b';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, WALL_L * 0.34 * k, WALL_T * 0.46, 0, 0, TAU);
+    ctx.fillStyle = fill ? '#e0a05a' : '#d4737c';
+    ctx.fill();
+    if (hurt) {
+      slab(ctx, WALL_L, WALL_T);
+      ctx.fillStyle = 'rgba(214, 30, 30, ' + (0.15 + 0.55 * hurt) + ')';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#e0261c';
+      ctx.stroke();
+      // cracks, one more for each third of the way to dead
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = INK;
+      for (var q = 0; q < Math.min(3, 1 + Math.floor(hurt * 3)); q++) {
+        var cx = (q - 1) * WALL_L * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(cx - 1.5, -WALL_T);
+        ctx.lineTo(cx + 1.5, -WALL_T * 0.2);
+        ctx.lineTo(cx - 1, WALL_T * 0.3);
+        ctx.lineTo(cx + 1, WALL_T);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // An infected wall cell: swollen, with the viruses it is making inside. o.load: how
+  // many (default 5); o.lysing: it is about to break open.
+  function infectedWallCell(ctx, x, y, r, antigen, phase, o) {
+    var A = CTD.ANTIGENS[antigen], load = o.load === undefined ? 5 : o.load, s = r / 13;
+    var swell = Math.min(1, load / 9), shake = o.lysing ? Math.sin(phase * 14) * 0.8 : 0;
+    var hl = (WALL_L + 2.5 + swell * 3) * s, ht = (WALL_T + 2.5 + swell * 4) * s;
+    ctx.save();
+    ctx.translate(x + shake, y);
+    ctx.rotate(o.ang || 0);
+    slab(ctx, hl, ht);
+    ctx.fillStyle = '#f4c3a6';
+    ctx.fill();
+    ctx.lineWidth = o.lysing ? 2.2 + Math.sin(phase * 5) * 0.8 : 2;
+    ctx.strokeStyle = o.lysing ? '#e0261c' : INK;
+    ctx.stroke();
+    var n = Math.min(load, 14);
+    for (var i = 0; i < n; i++) {
+      var a = i * 2.4 + phase * 0.25, rad = Math.sqrt((i + 0.5) / n);
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * rad * (hl - 3.4 * s), Math.sin(a) * rad * (ht - 3 * s), 2.1 * s, 0, TAU);
+      ctx.fillStyle = A.color;
+      ctx.fill();
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = A.dark;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // A cat's face, r across each way. asleep: eyes shut.
+  function catFace(ctx, x, y, r, asleep, phase) {
+    var i;
+    for (i = -1; i <= 1; i += 2) { // ears
+      ctx.beginPath();
+      ctx.moveTo(x + i * r * 0.95, y - r * 0.35);
+      ctx.lineTo(x + i * r * 0.8, y - r * 1.35);
+      ctx.lineTo(x + i * r * 0.2, y - r * 0.85);
+      ctx.closePath();
+      paint(ctx, '#f2a65a', Math.max(1, r * 0.22));
+    }
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.05, r * 0.92, 0, 0, TAU);
+    paint(ctx, '#f2a65a', Math.max(1, r * 0.22));
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(0.8, r * 0.16);
+    ctx.strokeStyle = '#c9772e'; // tabby stripes
+    for (i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(x + i * r * 0.3, y - r * 0.86);
+      ctx.lineTo(x + i * r * 0.26, y - r * 0.5);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = INK;
+    for (i = -1; i <= 1; i += 2) {
+      if (asleep) {
+        ctx.beginPath();
+        ctx.arc(x + i * r * 0.42, y - r * 0.08, r * 0.2, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(x + i * r * 0.42, y - r * 0.1, r * 0.24, r * 0.28, 0, 0, TAU);
+        ctx.fillStyle = '#c8f06a';
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(x + i * r * 0.42, y - r * 0.1, r * 0.07, r * 0.22, 0, 0, TAU);
+        ctx.fillStyle = INK;
+        ctx.fill();
+      }
+      // whiskers
+      ctx.beginPath();
+      ctx.moveTo(x + i * r * 0.5, y + r * 0.34);
+      ctx.lineTo(x + i * r * 1.45, y + r * 0.2 + Math.sin(phase * 2) * r * 0.05);
+      ctx.moveTo(x + i * r * 0.5, y + r * 0.46);
+      ctx.lineTo(x + i * r * 1.4, y + r * 0.6);
+      ctx.lineWidth = Math.max(0.6, r * 0.09);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(0.8, r * 0.16);
+    }
+    ctx.beginPath(); // nose and mouth
+    ctx.moveTo(x - r * 0.12, y + r * 0.2);
+    ctx.lineTo(x + r * 0.12, y + r * 0.2);
+    ctx.lineTo(x, y + r * 0.34);
+    ctx.closePath();
+    ctx.fillStyle = '#e8708a';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x - r * 0.16, y + r * 0.4, r * 0.16, 0, Math.PI);
+    ctx.arc(x + r * 0.16, y + r * 0.4, r * 0.16, 0, Math.PI);
+    ctx.stroke();
+  }
+
+  // Toxoplasma on the run: a crescent-shaped cell (as the real one is) that happens
+  // to have a cat's head and a tail. It faces the way it is going.
+  function toxoBody(ctx, x, y, r, phase, ang) {
+    var flip = Math.cos(ang) < 0 ? -1 : 1, run = Math.sin(phase * 4);
+    ctx.save();
+    ctx.translate(x, y + run * r * 0.08);
+    ctx.scale(flip, 1);
+    ctx.lineCap = 'round';
+    // tail
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.8, r * 0.3);
+    ctx.quadraticCurveTo(-r * 1.7, r * 0.45, -r * 1.45, -r * 0.5 + run * r * 0.18);
+    ctx.strokeStyle = INK; ctx.lineWidth = r * 0.42; ctx.stroke();
+    ctx.strokeStyle = '#f2a65a'; ctx.lineWidth = r * 0.22; ctx.stroke();
+    // body: a crescent, back arched
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.0, r * 0.45);
+    ctx.quadraticCurveTo(-r * 0.75, -r * 0.75, r * 0.25, -r * 0.5);
+    ctx.quadraticCurveTo(r * 0.9, -r * 0.3, r * 0.7, r * 0.35);
+    ctx.quadraticCurveTo(r * 0.4, r * 0.7, -r * 0.1, r * 0.42);
+    ctx.quadraticCurveTo(-r * 0.6, r * 0.25, -r * 1.0, r * 0.45);
+    ctx.closePath();
+    paint(ctx, '#f2a65a', Math.max(1.4, r * 0.2));
+    ctx.strokeStyle = '#c9772e';
+    ctx.lineWidth = Math.max(1, r * 0.15);
+    for (var i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.6 + i * r * 0.3, -r * 0.42 - i * r * 0.03);
+      ctx.lineTo(-r * 0.52 + i * r * 0.3, -r * 0.05);
+      ctx.stroke();
+    }
+    catFace(ctx, r * 0.62, -r * 0.3, r * 0.52, false, phase);
+    ctx.restore();
+  }
+
+  var wallCanvas = null, wallRev = -1, wallGame = null;
+  var baseCanvas = null, baseRev = -2, baseGame = null;
+
+  // The map with the healthy wall cells already on it, for when nothing lies between
+  // the two (no cut, no tunnel): one picture to copy instead of two.
+  function drawBase(ctx, g) {
+    wallLayer(g);
+    if (!baseCanvas) {
+      baseCanvas = document.createElement('canvas');
+      baseCanvas.width = mapCanvas.width;
+      baseCanvas.height = mapCanvas.height;
+      baseRev = -2;
+    }
+    if (baseGame !== g || baseRev !== g.wallRev) {
+      baseGame = g;
+      baseRev = g.wallRev;
+      var bc = baseCanvas.getContext('2d');
+      bc.drawImage(mapCanvas, 0, 0);
+      bc.drawImage(wallCanvas, 0, 0);
+    }
+    ctx.drawImage(baseCanvas, 0, 0, CTD.W, CTD.H);
+  }
+
+  function wallLayer(g) {
+    var k = spriteK, i, c;
+    if (!wallCanvas) {
+      wallCanvas = document.createElement('canvas');
+      wallCanvas.width = CTD.W * k;
+      wallCanvas.height = CTD.H * k;
+      wallRev = -1;
+    }
+    if (wallGame !== g || wallRev !== g.wallRev) {
+      wallGame = g;
+      wallRev = g.wallRev;
+      var wc = wallCanvas.getContext('2d');
+      wc.setTransform(k, 0, 0, k, 0, 0);
+      wc.clearRect(0, 0, CTD.W, CTD.H);
+      for (i = 0; i < g.wall.length; i++) {
+        c = g.wall[i];
+        if (c.state === 'ok' && !c.grow && !c.hurt) wallCell(wc, c, 1);
+      }
+    }
+  }
+
+  // The wall cells that are simply healthy are kept as a picture, redrawn only when
+  // one of them changes. The rest (gaps, new cells growing, sleeping cats) are drawn
+  // every frame. Infected ones are enemies, and are drawn with the enemies.
+  // merged: the healthy cells are on the canvas already (drawBase).
+  function drawWall(ctx, g, time, merged) {
+    var i, c, grow = CTD.RULES.wallGrowTime;
+    if (!merged) {
+      wallLayer(g);
+      ctx.drawImage(wallCanvas, 0, 0, CTD.W, CTD.H);
+    }
+    for (i = 0; i < g.wall.length; i++) {
+      c = g.wall[i];
+      if (c.state === 'ok' && c.hurt > 0) {
+        wallCell(ctx, c, 1, null, c.hurt, time);
+      } else if (c.state === 'ok' && c.grow > 0) {
+        var p = Math.min(1, c.grow / grow);
+        wallCell(ctx, c, 0.15 + 0.85 * p * p * (3 - 2 * p));
+      } else if (c.state === 'gap' && c.messy && !c.hold) { // (a tunnel's mouth is drawn by the tunnel)
+        // a hole where a cell burst. If a Strep could get out through it, it glows.
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.ang);
+        slab(ctx, WALL_L * 0.92, WALL_T * 0.9);
+        ctx.fillStyle = '#3d0a13';
+        ctx.fill();
+        if (c.site) {
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(255, 150, 60, ' + (0.45 + 0.4 * Math.sin(time * 5 + c.id)) + ')';
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#f4c3a6';
+        for (var q = 0; q < 4; q++) {
+          ctx.beginPath();
+          ctx.arc(Math.sin(c.id * 3.1 + q * 2.2) * WALL_L * 1.05, Math.cos(c.id * 1.7 + q * 2.9) * WALL_T * 1.3, 1.2, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (c.state === 'cyst') {
+        // a Toxoplasma asleep inside: it is not going anywhere, and it does no harm
+        wallCell(ctx, c, 1, '#f8cf9c');
+        catFace(ctx, c.x, c.y, 5.2, true, time);
+        var z = (time * 0.5 + c.id * 0.37) % 1;
+        ctx.globalAlpha = Math.sin(z * Math.PI) * 0.9;
+        ctx.font = font(8 + z * 4);
+        ctx.textAlign = 'center';
+        outlined(ctx, 'z', c.x + 7 + z * 5, c.y - 7 - z * 10, '#ffffff', 2.5);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- sprites
+  //
+  // A crowd of pathogens is far too many shapes to draw afresh every frame, so the
+  // common ones are drawn once into a sheet of pictures (one for each step of their
+  // wriggle) and stamped onto the playfield from there. Icons and the rare, more
+  // changeable invaders (worm, plague, wall cells, the boss cell) are still drawn directly.
+
+  Draw.sprites = true; // (false: draw every invader the long way, to compare)
+  var spriteK = 2; // sheet pixels for each playfield unit: set to match the canvas
+  var sheets = {}, textSprites = {}, textSpriteCount = 0;
+
+  Draw.setBacking = function (k) {
+    if (k === spriteK) return;
+    spriteK = k;
+    sheets = {};
+    textSprites = {};
+    textSpriteCount = 0;
+    // the big layers are kept at the canvas's own size, so that putting them on it
+    // is a plain copy with no scaling
+    wallCanvas = null;
+    baseCanvas = null;
+    if (mapPath) Draw.buildMap(mapPath);
+  };
+
+  // A sheet of `n` pictures. Each reaches `half` playfield units left and right of its
+  // middle and `halfY` (or `half`) up and down; the thing drawn sits `shift` units to
+  // the right of the middle (for one with a long tail) and `shiftY` units below it. draw(ctx, i) draws picture i
+  // around (0, 0). The tighter the box, the less there is to copy every frame.
+  function sheet(key, n, half, draw, halfY, shift, shiftY) {
+    var s = sheets[key];
+    if (s) return s;
+    var cw = Math.ceil(half * 2 * spriteK) + 2, ch = Math.ceil((halfY || half) * 2 * spriteK) + 2;
+    var cols = Math.max(1, Math.min(n, Math.floor(2048 / cw)));
+    var c = document.createElement('canvas');
+    c.width = cols * cw;
+    c.height = Math.ceil(n / cols) * ch;
+    var x = c.getContext('2d');
+    for (var i = 0; i < n; i++) {
+      var cx = (i % cols) * cw, cy = Math.floor(i / cols) * ch;
+      x.save();
+      x.beginPath();
+      x.rect(cx, cy, cw, ch);
+      x.clip(); // nothing spills into the next picture
+      x.setTransform(spriteK, 0, 0, spriteK, cx + cw / 2 + (shift || 0) * spriteK, cy + ch / 2 + (shiftY || 0) * spriteK);
+      draw(x, i);
+      x.restore();
+    }
+    s = sheets[key] = { c: c, cw: cw, ch: ch, cols: cols, w: cw / spriteK, h: ch / spriteK, ox: cw / spriteK / 2 + (shift || 0), oy: ch / spriteK / 2 + (shiftY || 0) };
+    return s;
+  }
+
+  function stamp(ctx, s, i, x, y) {
+    ctx.drawImage(s.c, (i % s.cols) * s.cw, ((i / s.cols) | 0) * s.ch, s.cw, s.ch, x - s.ox, y - s.oy, s.w, s.h);
+  }
+
+  // The playfield's own transform this frame (scale, and any shake): set by Draw.render.
+  var baseK = 1, baseX = 0, baseY = 0;
+
+  // The canvas is turned for this one picture and then put back EXACTLY as it was.
+  // (Turning it back by rotate(-ang) leaves a rounding error behind, and everything
+  // drawn afterwards, the immune cells' eyes most visibly, shimmers.)
+  function stampTurned(ctx, s, i, x, y, ang) {
+    var c = Math.cos(ang) * baseK, sn = Math.sin(ang) * baseK;
+    ctx.setTransform(c, sn, -sn, c, baseX + x * baseK, baseY + y * baseK);
+    ctx.drawImage(s.c, (i % s.cols) * s.cw, ((i / s.cols) | 0) * s.ch, s.cw, s.ch, -s.ox, -s.oy, s.w, s.h);
+    ctx.setTransform(baseK, 0, 0, baseK, baseX, baseY);
+  }
+
+  // Which of n pictures shows a movement that repeats every `period` of phase.
+  function frameOf(phase, period, n) {
+    var f = phase / period;
+    f -= Math.floor(f);
+    return Math.min(n - 1, (f * n) | 0);
+  }
+
+  function stampFace(ctx, x, y, s) {
+    var key = Math.round(s * 4);
+    stamp(ctx, sheet('face' + key, 1, s * 0.72 + 2, function (c) { scowl(c, 0, 0, key / 4); }), 0, x, y);
+  }
+
+  function virusShade(type) {
+    return type === 'commonFast' ? '#a5e08a' : type === 'commonTough' ? '#3f8f2a' : null;
+  }
+
+  // Draws one of the common invaders from its sheet. Returns false for the ones that
+  // have no sheet (the caller then draws it the long way).
+  function spriteEnemy(ctx, type, def, x, y, o) {
+    var r = def.radius, phase = o.phase || 0, kind = def.kind, s, f, q, c, sn, ang;
+    if (def.wall || def.boss || (kind !== 'virus' && kind !== 'cell' && type !== 'staph' && type !== 'strep' && type !== 'ecoli' && type !== 'tb')) return false;
+    var alpha = ctx.globalAlpha;
+    if (kind === 'virus') {
+      if (def.detect <= 0 && !o.tagged) ctx.globalAlpha = alpha * 0.45; // stealth: hard to see
+      var per = TAU / (def.antigen === 'hiv' ? 8 : 9); // the ring of spikes looks the same again after this much of a turn
+      s = sheet('virus:' + type, 16, r * 1.65 + 3, function (cx, i) { virusBody(cx, 0, 0, r, def.antigen, (i / 16) * per, virusShade(type)); });
+      stamp(ctx, s, frameOf(phase * 0.5, per, 16), x, y);
+      if (def.shield && (o.shieldFrac === undefined || o.shieldFrac > 0)) {
+        // stolen membrane + sugar shield: 8 pictures, from nearly gone to whole
+        s = sheet('shield' + r, 8, r * 1.62 + 3, function (cx, i) {
+          cx.beginPath();
+          cx.arc(0, 0, r * 1.62, 0, TAU);
+          cx.fillStyle = 'rgba(255, 200, 215, 0.2)';
+          cx.fill();
+          cx.lineWidth = 2.5;
+          cx.strokeStyle = 'rgba(214, 92, 130, ' + (0.35 + 0.65 * ((i + 1) / 8)) + ')';
+          cx.stroke();
+        });
+        stamp(ctx, s, o.shieldFrac === undefined ? 7 : Math.max(0, Math.min(7, Math.ceil(o.shieldFrac * 8) - 1)), x, y);
+      }
+    } else if (kind === 'cell') {
+      if (def.detect <= 0 && !o.tagged) ctx.globalAlpha = alpha * 0.6;
+      s = sheet('cell:' + type, 16, r * 1.08 + 5, function (cx, i) { cellBody(cx, 0, 0, r, def.antigen, (i / 16) * TAU, false, 1); });
+      stamp(ctx, s, frameOf(phase, TAU, 16), x, y);
+      // the viruses being built inside, going round (as in cellBody)
+      var A = CTD.ANTIGENS[def.antigen], dot = Math.max(2.5, r * 0.16);
+      s = sheet('dot:' + def.antigen + ':' + r, 1, dot + 1.5, function (cx) {
+        cx.beginPath();
+        cx.arc(0, 0, dot, 0, TAU);
+        cx.fillStyle = A.color;
+        cx.fill();
+        cx.lineWidth = 1;
+        cx.strokeStyle = A.dark;
+        cx.stroke();
+      });
+      for (q = 0; q < 3; q++) {
+        ang = phase * 0.7 + q * 2.1;
+        stamp(ctx, s, 0, x + Math.cos(ang) * r * 0.5, y + Math.sin(ang) * r * 0.45);
+      }
+    } else if (type === 'staph') {
+      per = TAU / 0.9;
+      s = sheet('staph', 16, r * 1.12 + 4, function (cx, i) { bacteriaBody(cx, 'staph', 0, 0, r, (i / 16) * per, {}); });
+      stamp(ctx, s, frameOf(phase, per, 16), x, y);
+    } else {
+      // the ones that point where they are going: the body turns, the face stays upright
+      ang = o.ang === undefined ? -0.45 : o.ang;
+      c = Math.cos(ang);
+      sn = Math.sin(ang);
+      if (type === 'strep') {
+        per = TAU / 1.3;
+        s = sheet('strep', 12, r * 1.5 + 3, function (cx, i) { bacteriaBody(cx, 'strep', 0, 0, r, (i / 12) * per, { ang: 0, noFace: true }); }, r * 0.62 + 3);
+        f = frameOf(phase, per, 12);
+        stampTurned(ctx, s, f, x, y, ang);
+        q = Math.sin((f / 12) * per * 1.3 + 2.2) * r * 0.13; // where its head has wriggled to
+        stampFace(ctx, x + c * r - sn * q, y + sn * r + c * q + r * 0.03, r * 0.56);
+      } else if (type === 'ecoli') {
+        per = TAU / 2.2;
+        // 10 steps of its flagella, for each of 5 stages of pinching in two
+        // (it is long and thin, with its flagella trailing behind)
+        s = sheet('ecoli', 50, r * 1.95 + 3, function (cx, i) {
+          var stage = (i / 10) | 0;
+          bacteriaBody(cx, 'ecoli', 0, 0, r, ((i % 10) / 10) * per, { ang: 0, noFace: true, divide: stage ? 0.6 + 0.4 * (stage / 4) : 0 });
+        }, r * 0.85 + 3, r * 0.5);
+        var pinch = Math.max(0, ((o.divide || 0) - 0.6) / 0.4), stage = pinch > 0 ? Math.min(4, Math.ceil(pinch * 4)) : 0;
+        stampTurned(ctx, s, stage * 10 + frameOf(phase, per, 10), x, y, ang);
+        q = r * 2.2 * (stage ? 0.24 + 0.1 * (stage / 4) : 0.16);
+        stampFace(ctx, x + c * q, y + sn * q, r * (stage ? 0.6 : 0.66));
+      } else {
+        s = sheet('tb', 1, r * 1.3 + 3, function (cx) { bacteriaBody(cx, 'tb', 0, 0, r, 0, { ang: 0, noFace: true }); }, r * 0.5 + 3);
+        stampTurned(ctx, s, 0, x, y, ang);
+        stampFace(ctx, x + c * r * 0.6, y + sn * r * 0.6, r * 0.5);
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (o.tagged) {
+      // three antibodies circling it
+      var ring = r + 9;
+      s = sheet('tag' + r, 24, ring + 4, function (cx, i) {
+        for (var k = 0; k < 3; k++) {
+          var a = (i / 24) * (TAU / 3) + (k / 3) * TAU;
+          antibodyY(cx, Math.cos(a) * ring, Math.sin(a) * ring, a + Math.PI, 7, COLORS.antibody, 1.8);
+        }
+      });
+      stamp(ctx, s, frameOf(phase * 0.3, TAU / 3, 24), x, y);
+    }
+    if (o.hpFrac !== undefined && o.hpFrac < 1) {
+      var w = r * 1.8;
+      ctx.fillStyle = INK;
+      ctx.fillRect(x - w / 2 - 1, y - r - 12, w + 2, 6);
+      ctx.fillStyle = o.hpFrac > 0.5 ? '#6cc04a' : o.hpFrac > 0.25 ? '#f0b429' : '#e2574c';
+      ctx.fillRect(x - w / 2, y - r - 11, w * Math.max(0, o.hpFrac), 4);
+    }
+    ctx.globalAlpha = alpha;
+    return true;
+  }
+
+  // A short piece of floating text ("+5"), drawn once and stamped from then on.
+  function textSprite(text, size, color) {
+    var key = text + '|' + size + '|' + color + '|' + textScale, t = textSprites[key];
+    if (t) return t;
+    if (textSpriteCount > 300) { textSprites = {}; textSpriteCount = 0; }
+    var c = document.createElement('canvas'), x = c.getContext('2d'), px = size * textScale;
+    x.font = font(size);
+    var w = Math.ceil(x.measureText(text).width) + 10, h = Math.ceil(px * 1.6) + 8;
+    c.width = Math.ceil(w * spriteK);
+    c.height = Math.ceil(h * spriteK);
+    x.setTransform(spriteK, 0, 0, spriteK, 0, 0);
+    x.font = font(size);
+    x.textAlign = 'center';
+    outlined(x, text, w / 2, 4 + px * 1.15, color, 3.5);
+    textSpriteCount++;
+    t = textSprites[key] = { c: c, w: w, h: h, base: 4 + px * 1.15 };
+    return t;
+  }
+
+  // o: { phase, shieldFrac, tagged, hpFrac, ang, divide, needle, load, lysing, sprite }
+  // sprite: use the ready-made pictures where there are some (the playfield does).
   Draw.enemy = function (ctx, type, x, y, o) {
     o = o || {};
     var def = CTD.ENEMIES[type];
+    if (o.sprite && !o.r && Draw.sprites && spriteEnemy(ctx, type, def, x, y, o)) return;
     var r = o.r || def.radius, phase = o.phase || 0;
     ctx.save();
     if (def.kind === 'parasite') {
@@ -979,13 +2304,17 @@
       if (o.marked) crosshair(ctx, x, y, r + 9 + Math.sin(phase * 2) * 1.5, phase * 0.5, '#ffb020', 3);
     } else if (def.kind === 'bacteria') {
       bacteriaBody(ctx, type, x, y, r, phase, o);
+    } else if (def.kind === 'protist') {
+      toxoBody(ctx, x, y, r, phase, o.ang || 0);
+    } else if (def.wall) {
+      if (def.detect <= 0 && !o.tagged) ctx.globalAlpha *= 0.75;
+      infectedWallCell(ctx, x, y, r, def.antigen, phase, o);
     } else if (def.kind === 'cell') {
       if (def.detect <= 0 && !o.tagged) ctx.globalAlpha *= 0.6;
       cellBody(ctx, x, y, r, def.antigen, phase, def.boss);
     } else {
       if (def.detect <= 0 && !o.tagged) ctx.globalAlpha *= 0.45; // stealth: hard to see
-      var shade = type === 'commonFast' ? '#a5e08a' : type === 'commonTough' ? '#3f8f2a' : null;
-      virusBody(ctx, x, y, r, def.antigen, phase * 0.5, shade);
+      virusBody(ctx, x, y, r, def.antigen, phase * 0.5, virusShade(type));
       if (def.shield && (o.shieldFrac === undefined || o.shieldFrac > 0)) {
         // stolen membrane + sugar shield
         ctx.beginPath();
@@ -1020,7 +2349,8 @@
   Draw.art = function (ctx, art, cx, cy, size) {
     var kind = art[0], s = size / 2;
     if (kind === 'tower') {
-      Draw.tower(ctx, art[1], cx, cy, s * 0.62, { t: 1 });
+      // art[2]: the look to show it in (Towers.look), if not as placed
+      Draw.tower(ctx, art[1], cx, cy, s * (art[2] && art[2].stage > 1 ? 0.5 : 0.62), { t: 1, look: art[2], plasma: !!art[2] && art[1] === 'bcell' && art[2].stage >= 3 });
     } else if (kind === 'enemy') {
       var def = CTD.ENEMIES[art[1]];
       var scale = def.kind === 'cell' ? (def.boss ? 0.62 : 0.72) : def.kind === 'parasite' ? 0.56 : def.kind === 'bacteria' ? ({ staph: 0.6, ecoli: 0.46, strep: 0.5, tb: 0.58, plague: 0.46 })[art[1]] : 0.5;
@@ -1099,6 +2429,27 @@
       ctx.moveTo(cx + s * 0.22, cy + s * 0.46);
       ctx.lineTo(cx + s * 0.58, cy + s * 0.46);
       ctx.lineWidth = 2; ctx.stroke();
+    } else if (kind === 'platelet') {
+      // a little clump of activated platelets
+      platelet(ctx, cx - s * 0.3, cy + s * 0.2, s * 0.36, 0.3);
+      platelet(ctx, cx + s * 0.32, cy + s * 0.24, s * 0.3, 1.1);
+      platelet(ctx, cx + s * 0.02, cy - s * 0.26, s * 0.42, 0.7);
+    } else if (kind === 'cut') {
+      // a ragged tear in the tissue
+      var zig = [[-0.8, 0.1], [-0.45, -0.2], [-0.2, 0.05], [0.1, -0.3], [0.4, -0.05], [0.8, -0.2], [0.45, 0.2], [0.15, 0.1], [-0.1, 0.38], [-0.4, 0.2]];
+      ctx.beginPath();
+      zig.forEach(function (q, i) { if (i === 0) ctx.moveTo(cx + q[0] * s, cy + q[1] * s); else ctx.lineTo(cx + q[0] * s, cy + q[1] * s); });
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = s * 0.34;
+      ctx.strokeStyle = 'rgba(226, 50, 50, 0.3)';
+      ctx.stroke();
+      paint(ctx, '#9a1c29', 3);
+      ctx.beginPath();
+      zig.forEach(function (q, i) { if (i === 0) ctx.moveTo(cx + q[0] * s * 0.55, cy + (q[1] - 0.02) * s * 0.55 + s * 0.02); else ctx.lineTo(cx + q[0] * s * 0.55, cy + (q[1] - 0.02) * s * 0.55 + s * 0.02); });
+      ctx.closePath();
+      ctx.fillStyle = '#2a0509';
+      ctx.fill();
     } else if (kind === 'antigens') {
       var n = CTD.ANTIGEN_ORDER.length, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
       var gap = (s * 1.7) / cols;
@@ -1132,8 +2483,9 @@
   }
 
   Draw.buildMap = function (path) {
-    var k = 2;
+    var k = spriteK;
     mapPath = path;
+    baseRev = -2; // (the map and wall together: see drawBase)
     mapCanvas = document.createElement('canvas');
     mapCanvas.width = CTD.W * k;
     mapCanvas.height = CTD.H * k;
@@ -1196,15 +2548,21 @@
       ctx.fillStyle = '#fff';
       ctx.fillText(text, x, y);
     }
-    label('ENTRY', 8, 68, 'left');
+    label('ENTRY', 8, 57, 'left'); // clear of the wall cells along the vessel's edge
     label('VITAL ORGANS', CTD.W - 8, 492, 'right');
   };
 
   // ---------------------------------------------------------------- effects
 
-  Draw.fx = function (e) { effects.push(e); };
+  // In a huge fight the smallest effects are left out, so that drawing them does not
+  // slow the game down: first the "+5" over each kill, then the small pops.
+  Draw.fx = function (e) {
+    if (effects.length > 320 && e.kind === 'pop' && !(e.n > 10)) return;
+    effects.push(e);
+  };
 
   Draw.floatText = function (x, y, text, color, size) {
+    if (effects.length > 200 && (size || 13) <= 11) return;
     effects.push({ kind: 'text', x: x, y: y, text: text, color: color || '#fff', size: size || 13, life: 1, max: 1 });
   };
 
@@ -1229,14 +2587,66 @@
     ctx.fillText(text, x, y);
   }
 
+  // Spells passing from helper T-cells to the cells they have just trained. They are
+  // effects like any other (Draw.fx kind 'spell'; drawEffects counts their time down),
+  // but they are drawn here, before the cells, so that they run underneath them.
+  function drawSpells(ctx) {
+    for (var i = 0; i < effects.length; i++) {
+      var e = effects[i];
+      if (e.kind !== 'spell' || e.delay > 0 || e.life <= 0) continue;
+      var f = e.life / e.max, p = 1 - f, j;
+      ctx.save();
+      // a spell passing from a helper T-cell to the cell it has just trained: a thin
+      // thread that wavers and flickers, soft at the edges, with motes drifting along it
+      var sdx = e.tx - e.x, sdy = e.ty - e.y, slen = Math.sqrt(sdx * sdx + sdy * sdy) || 1;
+      var snx = -sdy / slen, sny = sdx / slen, segs = Math.max(4, Math.round(slen / 11)), tick = Math.floor(p * e.max * 20);
+      ctx.beginPath();
+      for (j = 0; j <= segs; j++) {
+        var su = j / segs, hash = Math.sin(j * 12.9898 + tick * 78.233 + e.x) * 43758.5453;
+        // (still at both ends, where it leaves one cell and reaches the other)
+        var soff = ((hash - Math.floor(hash) - 0.5) * 7 + Math.sin(su * 10 - p * 16) * 3) * Math.sin(su * Math.PI);
+        if (j) ctx.lineTo(e.x + sdx * su + snx * soff, e.y + sdy * su + sny * soff); else ctx.moveTo(e.x, e.y);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = e.color;
+      var fade = Math.min(1, f * 1.6) * Math.min(1, p * 8);
+      ctx.globalAlpha = fade * 0.07;
+      ctx.lineWidth = 11;
+      ctx.stroke();
+      ctx.globalAlpha = fade * 0.11;
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.globalAlpha = fade * 0.5;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = fade * 0.6;
+      ctx.fillStyle = mixColor(e.color, '#ffffff', 0.55);
+      ctx.beginPath();
+      for (j = 0; j < 4; j++) {
+        var mu = (p * 1.2 + j * 0.27) % 1, mo = Math.sin(mu * 10 - p * 16 + j) * 4 * Math.sin(mu * Math.PI), mr = 1 + 1.1 * Math.sin(mu * Math.PI);
+        ctx.moveTo(e.x + sdx * mu + snx * mo + mr, e.y + sdy * mu + sny * mo);
+        ctx.arc(e.x + sdx * mu + snx * mo, e.y + sdy * mu + sny * mo, mr, 0, TAU);
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawEffects(ctx, dt) {
     for (var i = 0; i < effects.length; i++) {
       var e = effects[i];
+      if (e.delay > 0) { e.delay -= dt; continue; } // not started yet
       e.life -= dt;
       if (e.life <= 0) continue;
       var f = e.life / e.max, p = 1 - f, j, a;
       ctx.save();
-      if (e.kind === 'text') {
+      if (e.kind === 'text' && e.text.length <= 5) {
+        // the little "+5" over every kill: there can be dozens at once
+        var ts = textSprite(e.text, e.size, e.color);
+        ctx.globalAlpha = Math.min(1, f * 2);
+        ctx.drawImage(ts.c, Math.max(0, Math.min(CTD.W - ts.w, e.x - ts.w / 2)), Math.max(14 * textScale, e.y - p * 26) - ts.base, ts.w, ts.h);
+      } else if (e.kind === 'text') {
         ctx.globalAlpha = Math.min(1, f * 2);
         ctx.font = font(e.size);
         ctx.textAlign = 'center';
@@ -1317,6 +2727,62 @@
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = '#ffcf33';
         ctx.stroke();
+      } else if (e.kind === 'after') {
+        // the afterimages a flash-stepping eosinophil leaves behind: three of it side by
+        // side, sliding apart and rippling sideways as they fade
+        var gs = ghostSheet(e.look || NOLOOK), band = 4, rows = Math.ceil(gs.h / band);
+        for (var gk = -1; gk <= 1; gk++) {
+          ctx.globalAlpha = Math.min(1, f * 1.6) * (gk ? 0.45 : 0.7);
+          for (j = 0; j < rows; j++) {
+            var gsy = Math.round(j * band * spriteK), gsh = Math.min(Math.round(band * spriteK), gs.ch - gsy);
+            if (gsh <= 0) break;
+            ctx.drawImage(gs.c, 0, gsy, gs.cw, gsh,
+              e.x - gs.ox + gk * (7 + 22 * p) + Math.sin(j * 0.95 + p * 17 + gk * 2.1) * (1 + 6 * p), e.y - gs.oy + j * band, gs.w, gsh / spriteK);
+          }
+        }
+      } else if (e.kind === 'streak') {
+        // the line it travelled along: bright at the far end, gone at the near one
+        var sg = ctx.createLinearGradient(e.x, e.y, e.x1, e.y1);
+        sg.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        sg.addColorStop(1, 'rgba(255, 255, 255, 0.95)');
+        ctx.globalAlpha = f;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.lineTo(e.x1, e.y1);
+        ctx.strokeStyle = sg;
+        ctx.lineWidth = 2 + 4 * f;
+        ctx.stroke();
+      } else if (e.kind === 'slash') {
+        // a cut: a blade of light, widest in the middle. thin = the hairline left by a
+        // cut that has not opened yet.
+        ctx.translate(e.x, e.y);
+        ctx.rotate(e.ang);
+        var sl = e.thin ? e.len : e.len * Math.min(1, 0.35 + p * 5), sw = e.thin ? 0.9 : (2.5 + e.len * 0.11) * f;
+        if (!e.thin) {
+          ctx.globalAlpha = Math.min(1, f * 1.6);
+          ctx.beginPath();
+          ctx.moveTo(-sl, 0);
+          ctx.quadraticCurveTo(0, -sw * 2.1, sl, 0);
+          ctx.quadraticCurveTo(0, sw * 2.1, -sl, 0);
+          ctx.fillStyle = '#e2553d';
+          ctx.fill();
+        } else {
+          ctx.globalAlpha = Math.min(1, p * 12);
+          ctx.beginPath();
+          ctx.moveTo(-sl, 0);
+          ctx.lineTo(sl, 0);
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = '#b3261a';
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(-sl, 0);
+        ctx.quadraticCurveTo(0, -sw, sl, 0);
+        ctx.quadraticCurveTo(0, sw, -sl, 0);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
       } else if (e.kind === 'ring') {
         ctx.globalAlpha = f;
         ctx.beginPath();
@@ -1377,6 +2843,8 @@
         ctx.lineCap = 'round';
         if (e.dash) ctx.setLineDash(e.dash);
         ctx.stroke();
+      } else if (e.kind === 'spell') {
+        // (drawn by drawSpells, underneath the cells)
       } else if (e.kind === 'antibody') {
         var ax = e.x + (e.tx - e.x) * p, ay = e.y + (e.ty - e.y) * p;
         antibodyY(ctx, ax, ay, Math.atan2(e.ty - e.y, e.tx - e.x), 9, COLORS.antibody, 2.2);
@@ -1460,8 +2928,13 @@
     return null;
   }
 
+  // Helper T-cells at work this frame, by id: the antigen each is being shown by a
+  // presenter, or is teaching to a B or killer T cell (set by drawLinks).
+  var casting = {};
+
   function drawLinks(ctx, g, time) {
     var i, j, t, a;
+    casting = {};
     for (i = 0; i < g.towers.length; i++) {
       t = g.towers[i];
       if (t.type === 'dc') {
@@ -1479,6 +2952,7 @@
       } else if (t.type === 'helperT') {
         for (j = 0; j < t.presenters.length; j++) {
           a = handingOver(t.presenters[j], t);
+          if (a && !casting[t.id]) casting[t.id] = a;
           if (a) link(ctx, t.presenters[j], t, CTD.ANTIGENS[a].color, 0.95, -time * 40);
           else if (t.presenters[j].type === 'dc') link(ctx, t.presenters[j], t, '#1d8f7a', 0.4);
         }
@@ -1489,6 +2963,7 @@
             a = CTD.ANTIGEN_ORDER[k];
             if (h.active[a]) { active = true; if (!t.learned[a]) teaching = a; }
           }
+          if (teaching) casting[h.id] = teaching;
           if (teaching) link(ctx, h, t, CTD.ANTIGENS[teaching].color, 0.95, -time * 40);
           else link(ctx, h, t, active ? '#2f6fc4' : '#7d8794', active ? 0.5 : 0.35);
         }
@@ -1496,11 +2971,51 @@
     }
   }
 
+  // How far above a cell its upgrade look reaches (hat, helmet, antenna...), so that the
+  // bars over its head can clear it.
+  function headroom(t) {
+    var look = CTD.Towers.look(t), s = look.stage;
+    return t.type === 'helperT' ? (s >= 2 ? 13 : 0) : t.type === 'killerT' ? (s >= 2 ? 7 : 0) : t.type === 'nk' ? (s >= 2 ? 2 : 0) :
+      t.type === 'dc' ? (s >= 3 ? 7 : 0) : t.type === 'macrophage' ? (look.support ? 14 : 0) : t.type === 'bcell' ? (s >= 3 ? 16 : 0) : 0;
+  }
+
+  // The strongest signal a helper T-cell can give a macrophage (its last upgrade).
+  var topBoostV = 0;
+  function topBoost() {
+    if (!topBoostV) {
+      CTD.TOWERS.helperT.upgrades.forEach(function (u) {
+        if (u.set && u.set.macBoost) topBoostV = u.set.macBoost[u.set.macBoost.length - 1];
+      });
+    }
+    return topBoostV;
+  }
+
   function towerOpts(g, t, time) {
     var o = { t: time + t.id, aim: t.aim, flash: t.flash };
     if (t.type === 'macrophage') o.eat = t.eat;
+    if (Draw.looks) o.look = CTD.Towers.look(t);
+    o.sprite = true;
     if (t.type === 'bcell') o.plasma = t.levels[3] > 0;
-    if (t.type === 'killerT') o.sniper = !!t.lock && t.lock.state !== 'probe';
+    if (t.type === 'killerT') {
+      o.sniper = !!t.lock && t.lock.state !== 'probe';
+      if (t.lock && !t.lock.target.dead) {
+        o.aim = Math.atan2(t.lock.target.y - t.y, t.lock.target.x - t.x);
+        // (its rail gun is held a little below its middle, and aims from there)
+        o.gun = Math.atan2(t.lock.target.y - t.y - t.r * GUN_Y, t.lock.target.x - t.x);
+        o.charge = t.lock.state === 'aim' ? Math.max(0, Math.min(1, t.lock.p)) : t.lock.state === 'fire' ? 1 : 0;
+      }
+    }
+    if (t.type === 'helperT' && o.look && o.look.stage >= 3) {
+      // an archmage's staff: the antigen it is being shown or is teaching just now (it
+      // is casting), or else the ones it is active against, turn by turn
+      var a = casting[t.id];
+      if (a) o.casting = true;
+      else {
+        var act = CTD.ANTIGEN_ORDER.filter(function (k) { return t.active[k]; });
+        if (act.length) a = act[Math.floor(time / 1.6) % act.length];
+      }
+      if (a) o.cast = CTD.ANTIGENS[a].color;
+    }
     if (t.type === 'eosinophil') o.busy = !!t.job;
     o.panic = !!t.stabbedBy;
     o.woozy = !!t.sup;
@@ -1551,7 +3066,7 @@
         }
       }
     }
-    var w = 30, frac, top = t.y - t.r - 13;
+    var w = 30, frac, top = t.y - t.r - 13 - headroom(t);
     if (t.type === 'helperT' && (t.cd4 < t.s.cd4 || g.seen.hiv)) {
       frac = Math.max(0, t.cd4 / t.s.cd4);
       ctx.fillStyle = INK;
@@ -1588,16 +3103,37 @@
       }
       ctx.restore();
     }
-    if (t.job) {
-      // eosinophil: the rocket granule it is building, held overhead
-      var jp = Math.min(1, t.job.t / t.s.armTime);
-      var jy = t.y - t.r - 15 - jp * 5;
+    if (t.job && !t.job.go) {
+      // eosinophil: the anti-parasite granules it is making circle it, all on one orbit
+      // like planets round a sun: one for each slash to come. They appear one by one
+      // and go round faster and faster; the orbit itself fills in to show how far along
+      // it is. When it goes, they go with it.
+      var jt = t.job.t, jp = Math.min(1, jt / t.s.armTime), orbit = t.r + 11;
+      var jn = Math.max(1, Math.round(t.s.slashes));
       ctx.beginPath();
-      ctx.arc(t.x, jy, 13, -Math.PI / 2, -Math.PI / 2 + TAU * jp);
-      ctx.lineWidth = 3;
+      ctx.arc(t.x, t.y, orbit, 0, TAU);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 176, 32, 0.3)';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, orbit, -Math.PI / 2, -Math.PI / 2 + TAU * jp);
+      ctx.lineWidth = 2.5;
       ctx.strokeStyle = '#ffb020';
       ctx.stroke();
-      rocketGranule(ctx, t.x + Math.sin(time * 70) * jp * 1.2, jy, -Math.PI / 2, 0.45 + 0.4 * jp, false, time);
+      // how far round they have gone: from 2.5 radians a second up to 12.5 at the end
+      var turned = 2.5 * jt + (5 * jt * jt) / t.s.armTime;
+      for (i = 0; i < jn; i++) {
+        var born = (i / jn) * 0.8; // the share of the making time at which this one appears
+        if (jp < born) break;
+        var ja = turned + i * (TAU / jn), js = Math.min(1, (jp - born) / 0.08);
+        ctx.beginPath();
+        ctx.arc(t.x + Math.cos(ja) * orbit, t.y + Math.sin(ja) * orbit, 3.4 * js, 0, TAU);
+        paint(ctx, '#e2553d', 1.4);
+        ctx.beginPath();
+        ctx.arc(t.x + Math.cos(ja) * orbit - 1, t.y + Math.sin(ja) * orbit - 1, 0.9 * js, 0, TAU);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.fill();
+      }
     }
     if (t.plasmaBoost > 0) {
       // a plasma cell kept busy by an eosinophil: a small pink arrow pointing up
@@ -1703,6 +3239,12 @@
     var p = Math.max(0, Math.min(1, c.p)), R = e.radius, j;
     var ang = Math.atan2(e.y - t.y, e.x - t.x);
     var sx = t.x + Math.cos(ang) * t.r * 0.9, sy = t.y + Math.sin(ang) * t.r * 0.9;
+    if (Draw.looks && CTD.Towers.look(t).stage >= 3) {
+      // a secret agent's sight starts at the muzzle of its rail gun
+      var ga = Math.atan2(e.y - t.y - t.r * GUN_Y, e.x - t.x);
+      sx = t.x + Math.cos(ga) * t.r * GUN_LEN;
+      sy = t.y + t.r * GUN_Y + Math.sin(ga) * t.r * GUN_LEN;
+    }
     ctx.save();
     ctx.lineCap = 'round';
     if (c.state === 'probe') {
@@ -1795,20 +3337,312 @@
     ctx.restore();
   }
 
+  // ---------------------------------------------------------------- injury
+
+  // One activated platelet: a small pale disc with spiky arms.
+  function platelet(ctx, x, y, r, rot, fill) {
+    ctx.beginPath();
+    for (var i = 0; i < 14; i++) {
+      var a = rot + (i / 14) * TAU, rr = r * (i % 2 ? 0.6 : 1.15);
+      if (i === 0) ctx.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); else ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    paint(ctx, fill || '#f3e3a1', 1.4);
+    ctx.beginPath();
+    ctx.arc(x - r * 0.2, y - r * 0.22, r * 0.27, 0, TAU);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.fill();
+  }
+
+  // The drawing of a cut, worked out once: the ragged edges of the rift, the funnels,
+  // and where the platelets of each plug sit.
+  function cutArt(c) {
+    if (c.art) return c.art;
+    var I = CTD.Injury, rng = CTD.makeRng(c.id * 977 + 13), sp = c.spine, m = sp.length - 1, i;
+    var rift = [];
+    for (i = 0; i <= m; i++) {
+      var a = sp[Math.max(0, i - 1)], b = sp[Math.min(m, i + 1)], len = CTD.dist(a.x, a.y, b.x, b.y) || 1;
+      var u = i / m, w = I.RIFT * Math.pow(Math.sin(Math.PI * u), 0.5); // pointed at both ends
+      rift.push({ x: sp[i].x, y: sp[i].y, nx: -(b.y - a.y) / len, ny: (b.x - a.x) / len, k: Math.abs(u - 0.5) * 2, wl: w * (0.55 + 0.75 * rng()), wr: w * (0.55 + 0.75 * rng()) });
+    }
+    var plates = [];
+    var funnels = c.segs.map(function (s) {
+      var dx = s.fx - s.jx, dy = s.fy - s.jy, nx = -dy / s.flen, ny = dx / s.flen, pts = [], list = [];
+      var steps = Math.max(3, Math.round(s.flen / 11)), k, f, jit;
+      for (k = 0; k <= steps; k++) {
+        f = k / steps;
+        jit = k === 0 || k === steps ? 0 : (rng() - 0.5) * 7;
+        w = I.FUNNEL * (1.15 - 0.5 * f) * (0.75 + 0.5 * rng());
+        pts.push({ x: s.jx + dx * f + nx * jit, y: s.jy + dy * f + ny * jit, nx: nx, ny: ny, k: f * 0.92, wl: w, wr: w });
+      }
+      // on through the wall, into the edge of the bloodstream
+      var lin = CTD.dist(s.fx, s.fy, s.px, s.py) || 1;
+      pts.push({ x: s.fx + (s.px - s.fx) / lin * 7, y: s.fy + (s.py - s.fy) / lin * 7, nx: nx, ny: ny, k: 1, wl: 4.5, wr: 4.5 });
+      // the plug: platelets all along the stretch and down its funnel
+      for (k = s.a; k <= s.b; k++) {
+        var p = rift[k];
+        for (var q = 0; q < 2; q++) {
+          var off = (rng() - 0.5) * 1.5 * (q ? p.wl : p.wr);
+          list.push({ x: p.x + p.nx * off + (rng() - 0.5) * 5, y: p.y + p.ny * off + (rng() - 0.5) * 5, r: 4.6 + rng() * 2.4, rot: rng() * TAU, at: rng() });
+        }
+      }
+      for (k = 1; k < pts.length; k++) {
+        list.push({ x: pts[k].x + (rng() - 0.5) * 6, y: pts[k].y + (rng() - 0.5) * 6, r: 4 + rng() * 2.2, rot: rng() * TAU, at: rng() });
+      }
+      plates.push(list);
+      return pts;
+    });
+    return (c.art = { rift: rift, funnels: funnels, plates: plates });
+  }
+
+  // Add one ribbon (a strip of points, each with its own width to either side) to the
+  // path being built. Only the part with p.k < open is there yet.
+  function ribbon(ctx, pts, scale, open) {
+    var shown = [], i, p, f;
+    for (i = 0; i < pts.length; i++) if (pts[i].k < open) shown.push(pts[i]);
+    if (shown.length < 2) return;
+    for (i = 0; i < shown.length; i++) {
+      p = shown[i];
+      f = scale * Math.min(1, (open - p.k) * 7);
+      if (i === 0) ctx.moveTo(p.x + p.nx * p.wl * f, p.y + p.ny * p.wl * f); else ctx.lineTo(p.x + p.nx * p.wl * f, p.y + p.ny * p.wl * f);
+    }
+    for (i = shown.length - 1; i >= 0; i--) {
+      p = shown[i];
+      f = scale * Math.min(1, (open - p.k) * 7);
+      ctx.lineTo(p.x - p.nx * p.wr * f, p.y - p.ny * p.wr * f);
+    }
+    ctx.closePath();
+  }
+
+  function cutShape(ctx, art, scale, reveal, fun) {
+    ctx.beginPath();
+    ribbon(ctx, art.rift, scale, reveal);
+    if (fun > 0) for (var i = 0; i < art.funnels.length; i++) ribbon(ctx, art.funnels[i], scale, fun);
+  }
+
+  // The middle line of one stretch and its funnel (for highlighting it).
+  function stretchLine(ctx, c, s) {
+    ctx.beginPath();
+    for (var i = s.a; i <= s.b; i++) {
+      if (i === s.a) ctx.moveTo(c.spine[i].x, c.spine[i].y); else ctx.lineTo(c.spine[i].x, c.spine[i].y);
+    }
+    ctx.moveTo(s.jx, s.jy);
+    ctx.lineTo(s.fx, s.fy);
+  }
+
+  function smooth(k) { k = CTD.clamp(k, 0, 1); return k * k * (3 - 2 * k); }
+
+  // The stretch of an open cut under the pointer, if any.
+  function hoverStretch(g, ui) {
+    return ui.hover.on ? CTD.Injury.segAt(g, ui.hover.x, ui.hover.y, ui.touch ? 14 : 4) : null;
+  }
+
+  function drawCuts(ctx, g, ui, time) {
+    for (var i = 0; i < g.cuts.length; i++) drawCut(ctx, g, ui, time, g.cuts[i]);
+  }
+
+  function drawCut(ctx, g, ui, time, c) {
+    var R = CTD.RULES, art = cutArt(c), i, s;
+    var opening = c.state === 'opening', p = opening ? c.age / R.cutOpenTime : 1;
+    // it tears from the middle outward, then the funnels run down to the vessel
+    var reveal = opening ? smooth(p / 0.62) * 1.2 : 2, fun = opening ? smooth((p - 0.5) / 0.5) * 1.2 : 2;
+    var closed = c.state === 'sealed' || c.state === 'healed';
+    var shut = closed ? smooth(c.sealT / 1.6) : 0;
+    var gape = (0.3 + 0.7 * smooth(p * 1.4)) * (1 - 0.5 * shut);
+    ctx.save();
+    ctx.globalAlpha = c.state === 'healed' ? Math.max(0, 1 - c.fade / R.cutFadeTime) : 1;
+    ctx.lineJoin = 'round';
+
+    if (!closed) {
+      // inflamed tissue all around it
+      var glow = ctx.globalAlpha;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      var started = false;
+      for (i = 0; i < art.rift.length; i++) {
+        if (art.rift[i].k >= reveal) continue;
+        if (!started) ctx.moveTo(art.rift[i].x, art.rift[i].y); else ctx.lineTo(art.rift[i].x, art.rift[i].y);
+        started = true;
+      }
+      if (fun > 0.5) for (i = 0; i < c.segs.length; i++) { ctx.moveTo(c.segs[i].jx, c.segs[i].jy); ctx.lineTo(c.segs[i].fx, c.segs[i].fy); }
+      ctx.strokeStyle = 'rgb(226, 50, 50)';
+      ctx.globalAlpha = glow * (0.11 + 0.035 * Math.sin(time * 4));
+      ctx.lineWidth = 64; ctx.stroke();
+      ctx.lineWidth = 38; ctx.stroke();
+      ctx.globalAlpha = glow;
+    }
+
+    // torn edge, flesh, and the dark of the wound (a scab once it is sealed)
+    cutShape(ctx, art, gape, reveal, fun);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = mixColor('#9a1c29', '#8a5a48', shut);
+    ctx.fill();
+    cutShape(ctx, art, gape * 0.62, reveal, fun);
+    ctx.fillStyle = mixColor('#4f0b14', '#74483a', shut);
+    ctx.fill();
+    cutShape(ctx, art, gape * 0.3, reveal, fun);
+    ctx.fillStyle = mixColor('#1d0306', '#5f3a30', shut);
+    ctx.fill();
+
+    // which stretches can be plugged: all of them while platelets are picked, or the one under the pointer
+    var hov = c.state === 'open' ? hoverStretch(g, ui) : null; // (of whichever cut: only this one's are drawn here)
+    if (c.state === 'open') {
+      ctx.lineCap = 'round';
+      for (i = 0; i < c.segs.length; i++) {
+        s = c.segs[i];
+        if (s.plug > 0 || (ui.placing !== 'platelet' && s !== hov)) continue;
+        stretchLine(ctx, c, s);
+        if (s === hov) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.lineWidth = 12;
+          ctx.stroke();
+        }
+        ctx.setLineDash([7, 7]);
+        ctx.lineDashOffset = -time * 34;
+        ctx.strokeStyle = 'rgba(255, 255, 255, ' + (s === hov ? 1 : 0.75) + ')';
+        ctx.lineWidth = s === hov ? 3.5 : 2.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // plugs
+    var base = ctx.globalAlpha;
+    for (i = 0; i < c.segs.length; i++) {
+      s = c.segs[i];
+      if (!(s.plug > 0)) continue;
+      var list = art.plates[i], age = closed ? 9 : R.plateletTime - s.plug, j, pl;
+      // about to be washed away: it flickers
+      ctx.globalAlpha = base * (!closed && s.plug < 5 ? 0.55 + 0.45 * Math.sin(time * 14) : 1);
+      // the clot itself: a pale patch over the whole stretch and its funnel...
+      var set = smooth(age / 0.3);
+      ctx.beginPath();
+      ribbon(ctx, art.rift.slice(s.a, s.b + 1).map(function (q) { return { x: q.x, y: q.y, nx: q.nx, ny: q.ny, k: 0, wl: Math.max(q.wl, 7), wr: Math.max(q.wr, 7) }; }), gape * 1.12 * set, 2);
+      ribbon(ctx, art.funnels[i], gape * 1.12 * set, 2);
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.fillStyle = mixColor('#f7ecc0', '#a8584c', shut);
+      ctx.fill();
+      // ...fibrin threads holding it together...
+      ctx.beginPath();
+      for (j = 0; j + 3 < list.length; j += 2) { ctx.moveTo(list[j].x, list[j].y); ctx.lineTo(list[j + 3].x, list[j + 3].y); }
+      ctx.strokeStyle = mixColor('#c9a95a', '#7c3d35', shut);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      // ...and the platelets
+      var tint = mixColor('#f3dc86', '#b8685a', shut);
+      for (j = 0; j < list.length; j++) {
+        pl = list[j];
+        var grow = smooth((age - pl.at * 0.35) / 0.2); // they arrive in a quick scatter
+        if (grow > 0) platelet(ctx, pl.x, pl.y, pl.r * grow * (1 - 0.2 * shut), pl.rot + (closed ? 0 : Math.sin(time * 2 + j) * 0.15), tint);
+      }
+      ctx.globalAlpha = base;
+      if (!closed) {
+        // how long it will hold
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.arc(s.jx, s.jy, 11, 0, TAU);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(s.jx, s.jy, 11, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, s.plug / R.plateletTime));
+        ctx.strokeStyle = s.plug < 5 ? '#ff8a6b' : '#fff3c4';
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+    }
+    // an open stretch: a faint platelet where its funnel begins, as a place to click
+    if (c.state === 'open') {
+      for (i = 0; i < c.segs.length; i++) {
+        s = c.segs[i];
+        if (s.plug > 0) continue;
+        ctx.globalAlpha = base * (s === hov || ui.placing === 'platelet' ? 1 : 0.55 + 0.2 * Math.sin(time * 5 + i));
+        platelet(ctx, s.jx, s.jy, 6 + (s === hov ? 1.5 : 0), time * 0.6 + i);
+      }
+    }
+    ctx.restore();
+  }
+
+  // The box that follows the pointer over a cut: what a click there would do and cost.
+  function drawCutTip(ctx, g, ui, time) {
+    if (!CTD.Injury.anyOpen(g) || !ui.hover.on) return;
+    var s = hoverStretch(g, ui), R = CTD.RULES, T = CTD.TEXT;
+    if (ui.placing === 'platelet' && !s) {
+      // platelets in hand
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      Draw.art(ctx, ['platelet'], ui.hover.x, ui.hover.y, 30);
+      ctx.restore();
+    }
+    if (!s) return;
+    var plugged = s.plug > 0, poor = g.atp < R.plateletCost;
+    var line1 = plugged ? T.ui.plugLeft.replace('{n}', Math.ceil(s.plug)) : T.ui.plateletTip, line2 = plugged ? '' : R.plateletCost + ' ATP';
+    ctx.save();
+    ctx.font = font(12);
+    var w1 = ctx.measureText(line1).width;
+    ctx.font = font(13);
+    var w2 = line2 ? ctx.measureText(line2).width : 0;
+    var icon = plugged ? 0 : 30 * textScale, pad = 8;
+    var w = icon + Math.max(w1, w2) + pad * 2 + (icon ? 2 : 0), h = (plugged ? 26 : 40) * textScale;
+    var x = CTD.clamp(ui.hover.x + 14, 4, CTD.W - w - 4), y = ui.hover.y - h - 12;
+    if (y < 4) y = ui.hover.y + 18;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fillStyle = '#fff8ea';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    if (icon) Draw.art(ctx, ['platelet'], x + pad + icon / 2 - 2, y + h / 2, icon * 1.05);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = INK;
+    ctx.font = font(12);
+    ctx.fillText(line1, x + pad + icon + (icon ? 2 : 0), y + (plugged ? h / 2 : h * 0.32));
+    if (line2) {
+      ctx.font = font(13);
+      ctx.fillStyle = poor ? '#c22a1e' : '#2f7d32';
+      ctx.fillText(line2, x + pad + icon + 2, y + h * 0.7);
+    }
+    ctx.restore();
+  }
+
   // Strep tunnels: a raw channel through the tissue, open to the vessel at each end
   // it has reached. A healing tunnel is two stubs with a pale scar between them.
   function drawTunnels(ctx, g, time) {
-    var LAYERS = [[30, 24, INK], [24, 17, '#a8323f'], [17, 17, '#cf525a'], [7, 17, '#e58080']];
+    var half = CTD.MAP.vesselHalfWidth, P = CTD.Path, pt = {};
+    // The bloodstream, redrawn for `reach` pixels either side of distance d along the
+    // vessel: it covers whatever of a tunnel's outline pokes into it, so the tunnel
+    // opens out of the vessel instead of lying on top of it.
+    function lumen(d, reach) {
+      ctx.beginPath();
+      for (var q = Math.max(0, d - reach); q <= Math.min(g.path.length, d + reach); q += 4) {
+        P.posAt(g.path, q, pt);
+        if (q <= Math.max(0, d - reach)) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#d9434e'; ctx.lineWidth = half * 2 - 2; ctx.stroke();
+      ctx.strokeStyle = '#e8666c'; ctx.lineWidth = half * 2 - 22; ctx.stroke();
+    }
     for (var i = 0; i < g.tunnels.length; i++) {
       var tn = g.tunnels[i];
-      if (tn.dead) continue;
+      if (tn.dead || tn.state === 'breach') continue; // nothing is dug until the wall cell is dead
       var c = Math.cos(tn.ang), s = Math.sin(tn.ang), mid = tn.len / 2;
+      // the stretches that exist, measured from the first wall cell: [from, to, starts at that cell, ends at the far one]
       var segs = tn.state === 'heal' ? [[0, mid - tn.heal, true, false], [mid + tn.heal, tn.len, false, true]] :
-        [[0, tn.state === 'open' ? tn.len : tn.dug, true, tn.state === 'open']];
+        [[0, tn.state === 'open' ? tn.len : Math.max(0, tn.dug), true, tn.state === 'open']];
+      // unit vectors from each wall cell back toward the middle of the vessel
+      var iax = (tn.inx - tn.ax) / tn.lin, iay = (tn.iny - tn.ay) / tn.lin;
+      var ibx = (tn.outx - tn.bx) / tn.lout, iby = (tn.outy - tn.by) / tn.lout;
       if (tn.state === 'heal') {
         ctx.beginPath();
-        ctx.moveTo(tn.ax + c * 24, tn.ay + s * 24);
-        ctx.lineTo(tn.bx - c * 24, tn.by - s * 24);
+        ctx.moveTo(tn.ax + c * 10, tn.ay + s * 10);
+        ctx.lineTo(tn.bx - c * 10, tn.by - s * 10);
         ctx.setLineDash([3, 7]);
         ctx.lineCap = 'round';
         ctx.lineWidth = 4;
@@ -1816,25 +3650,37 @@
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      for (var L = 0; L < LAYERS.length; L++) {
-        var lw = LAYERS[L][0], inset = LAYERS[L][1];
-        ctx.fillStyle = ctx.strokeStyle = LAYERS[L][2];
+      // One stretch, in one colour and width. It runs `into` pixels into the vessel
+      // from a wall cell, and ends round wherever it stops in the tissue.
+      var stroke = function (seg, lw, color, into) {
+        if (seg[1] - seg[0] < 0.5 && !(seg[2] && seg[3])) return;
+        ctx.strokeStyle = ctx.fillStyle = color;
         ctx.lineWidth = lw;
         ctx.lineCap = 'butt';
-        for (var k = 0; k < segs.length; k++) {
-          var a = segs[k][2] ? Math.max(segs[k][0], inset) : segs[k][0];
-          var b = segs[k][3] ? Math.min(segs[k][1], tn.len - inset) : segs[k][1];
-          if (b - a < 0.5) continue;
-          ctx.beginPath();
-          ctx.moveTo(tn.ax + c * a, tn.ay + s * a);
-          ctx.lineTo(tn.ax + c * b, tn.ay + s * b);
-          ctx.stroke();
-          // a rounded end wherever the tunnel stops in the tissue
-          if (!segs[k][2]) { ctx.beginPath(); ctx.arc(tn.ax + c * a, tn.ay + s * a, lw / 2, 0, TAU); ctx.fill(); }
-          if (!segs[k][3]) { ctx.beginPath(); ctx.arc(tn.ax + c * b, tn.ay + s * b, lw / 2, 0, TAU); ctx.fill(); }
-        }
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (seg[2]) ctx.moveTo(tn.ax + iax * into, tn.ay + iay * into);
+        else ctx.moveTo(tn.ax + c * seg[0], tn.ay + s * seg[0]);
+        if (seg[2]) ctx.lineTo(tn.ax, tn.ay);
+        ctx.lineTo(tn.ax + c * seg[1], tn.ay + s * seg[1]);
+        if (seg[3]) ctx.lineTo(tn.bx + ibx * into, tn.by + iby * into);
+        ctx.stroke();
+        if (!seg[2]) { ctx.beginPath(); ctx.arc(tn.ax + c * seg[0], tn.ay + s * seg[0], lw / 2, 0, TAU); ctx.fill(); }
+        if (!seg[3]) { ctx.beginPath(); ctx.arc(tn.ax + c * seg[1], tn.ay + s * seg[1], lw / 2, 0, TAU); ctx.fill(); }
+      };
+      var k;
+      // its outline and wall, in the vessel's own colours...
+      for (k = 0; k < segs.length; k++) { stroke(segs[k], 27, INK, 12); }
+      for (k = 0; k < segs.length; k++) { stroke(segs[k], 21, '#a8202f', 12); }
+      // ...the vessel's bloodstream back over the ends of those...
+      for (k = 0; k < segs.length; k++) {
+        if (segs[k][2]) lumen(tn.dA, 40);
+        if (segs[k][3]) lumen(tn.dB, 40);
       }
-      if (tn.state === 'dig' && tn.dug > 26) {
+      // ...and then its own bloodstream, running straight out of the vessel's
+      for (k = 0; k < segs.length; k++) { stroke(segs[k], 15, '#d9434e', 9); }
+      for (k = 0; k < segs.length; k++) { stroke(segs[k], 5, '#e8666c', 14); }
+      if (tn.state === 'dig' && tn.dug > 8) {
         // bits of tissue flying off the digging front
         for (var q = 0; q < 4; q++) {
           var p = (time * 1.6 + q * 0.25) % 1, ang = tn.ang + (q - 1.5) * 0.7;
@@ -1925,9 +3771,13 @@
   }
 
   // ui: { placing, hover: {x, y, on}, selected }
+  var enemyOpts = { sprite: true };
+
   Draw.render = function (ctx, g, ui, dt, time) {
     var i, t, e;
-    ctx.clearRect(0, 0, CTD.W, CTD.H);
+    // (the map covers the whole canvas, except while it is being shaken about)
+    var tearing = g ? CTD.Injury.opening(g) : null; // a cut that is opening just now
+    if (!mapCanvas || shakeT > 0 || tearing) ctx.clearRect(0, 0, CTD.W, CTD.H);
     ctx.save();
     if (shakeT > 0) {
       shakeT -= dt;
@@ -1935,7 +3785,18 @@
       ctx.translate(Math.sin(time * 95) * sh, Math.cos(time * 78) * sh);
       if (shakeT <= 0) shakeAmp = 0;
     }
-    if (mapCanvas) ctx.drawImage(mapCanvas, 0, 0, CTD.W, CTD.H);
+    if (tearing) {
+      // the ground shakes for as long as the cut is tearing open
+      var quake = 2.5 + 4 * Math.sin(Math.PI * Math.min(1, tearing.age / CTD.RULES.cutOpenTime));
+      ctx.translate(Math.sin(time * 71) * quake, Math.cos(time * 93) * quake);
+    }
+    var base = ctx.getTransform(); // (for stampTurned)
+    baseK = base.a;
+    baseX = base.e;
+    baseY = base.f;
+    // nothing between the map and the vessel wall (no cut, no tunnel): they are one picture
+    var merged = !!(g && mapCanvas && !g.cuts.length && !g.tunnels.length);
+    if (merged) drawBase(ctx, g); else if (mapCanvas) ctx.drawImage(mapCanvas, 0, 0, CTD.W, CTD.H);
     if (!g) { ctx.restore(); return; }
 
     // ranges of partner cells while placing something that needs a partner
@@ -1957,21 +3818,35 @@
       if (sel.type === 'macrophage') rangeCircle(ctx, sel.x, sel.y, sel.s.presentRange, 'rgba(29, 143, 122, 1)', true);
     }
 
+    drawCuts(ctx, g, ui, time);
     drawTunnels(ctx, g, time);
+    drawWall(ctx, g, time, merged); // over the cut and the tunnels: each way into the vessel is exactly one missing wall cell
     drawClouds(ctx, g, time); // under the cells and invaders, so they stay readable
     drawLinks(ctx, g, time);
+    drawSpells(ctx);
 
-    // Staph: the reach of its toxins
+    // Staph: the reach of its toxins. All of them are filled as one shape (a crowd of
+    // Staph is one cloud, and one fill instead of hundreds).
+    var toxic = 0;
+    ctx.beginPath();
     for (i = 0; i < g.enemies.length; i++) {
       e = g.enemies[i];
       if (!e.def.toxin) continue;
-      var reach = e.def.toxin.range;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, reach, 0, TAU);
-      ctx.fillStyle = 'rgba(196, 214, 40, 0.085)';
+      toxic++;
+      ctx.moveTo(e.x + e.def.toxin.range, e.y);
+      ctx.arc(e.x, e.y, e.def.toxin.range, 0, TAU);
+    }
+    if (toxic) {
+      ctx.fillStyle = 'rgba(196, 214, 40, ' + (toxic > 3 ? 0.2 : 0.085 + 0.03 * toxic) + ')';
       ctx.fill();
+    }
+    var bubbles = toxic > 40 ? 1 : toxic > 15 ? 2 : 3;
+    for (i = 0; i < g.enemies.length && toxic; i++) {
+      e = g.enemies[i];
+      if (!e.def.toxin) continue;
+      var reach = e.def.toxin.range;
       ctx.fillStyle = 'rgba(160, 180, 20, 0.5)';
-      for (var b = 0; b < 3; b++) {
+      for (var b = 0; b < bubbles; b++) {
         var bp = (time * 0.5 + b / 3 + e.id * 0.37) % 1, ba = e.id + b * 2.1;
         ctx.globalAlpha = 1 - bp;
         ctx.beginPath();
@@ -2029,16 +3904,29 @@
           trail = [];
           for (var seg = 0; seg * 6 <= e.def.length; seg++) trail.push(CTD.Path.posAt(g.path, e.d - seg * 6));
         }
-        Draw.enemy(ctx, e.type, e.x, e.y + (e.kind === 'virus' ? Math.sin(e.wobble) * 1.5 : 0), {
-          trail: trail, marked: e.marked,
-          phase: e.wobble,
-          shieldFrac: e.maxShield ? e.shield / e.maxShield : undefined,
-          tagged: e.tagT > 0,
-          hpFrac: e.kind !== 'virus' ? e.hp / e.maxHp : undefined,
-          ang: victim ? Math.atan2(victim.y - e.y, victim.x - e.x) : e.ang,
-          divide: e.def.divide && e.gen < e.def.divide.gens ? 1 - e.divT / e.def.divide.every : 0,
-          needle: victim
-        });
+        // a Strep killing a wall cell stays beside it in the vessel and rams it, over and over
+        var ram = 0;
+        if (e.tunnel && e.tunnel.state === 'breach' && e.def.tunnel && e.ts > -e.tunnel.reach - 3) {
+          var beat = (time * 3.2) % 1; // pull back slowly, strike fast
+          ram = beat < 0.75 ? -3.5 * Math.sin(beat / 0.75 * Math.PI) : 2.5 * Math.sin((beat - 0.75) / 0.25 * Math.PI);
+        }
+        // just come in through a cut: it rises out of the dark
+        var rise = e.cut && e.cut.s < 14 ? e.cut.s / 14 : 1;
+        if (rise < 1) ctx.globalAlpha = rise;
+        var eo = enemyOpts; // (one object, used again for every invader: nothing keeps it)
+        eo.trail = trail;
+        eo.marked = e.marked;
+        eo.load = e.wallCell ? e.load : undefined;
+        eo.lysing = e.wallCell ? e.lyseT > 0 || e.rounds >= CTD.RULES.wallLoad.length - 1 : false;
+        eo.phase = e.wobble;
+        eo.shieldFrac = e.maxShield ? e.shield / e.maxShield : undefined;
+        eo.tagged = e.tagT > 0;
+        eo.hpFrac = e.kind !== 'virus' ? e.hp / e.maxHp : undefined;
+        eo.ang = victim ? Math.atan2(victim.y - e.y, victim.x - e.x) : e.ang;
+        eo.divide = e.def.divide && e.gen < e.def.divide.gens ? 1 - e.divT / e.def.divide.every : 0;
+        eo.needle = victim;
+        Draw.enemy(ctx, e.type, e.x + Math.cos(e.ang) * ram, e.y + Math.sin(e.ang) * ram + (e.kind === 'virus' ? Math.sin(e.wobble) * 1.5 : 0), eo);
+        if (rise < 1) ctx.globalAlpha = 1;
       }
     }
 
@@ -2048,6 +3936,12 @@
       var o = towerOpts(g, t, time);
       o.dim = st && st.state === 'naive';
       var tx = t.x, ty = t.y;
+      if (t.shove) {
+        // pushed aside by a cut: it slides from where it stood
+        var sl = smooth(t.shove.t / CTD.RULES.cutShoveTime);
+        tx += (t.shove.x - t.x) * sl;
+        ty += (t.shove.y - t.y) * sl;
+      }
       if (o.eat) {
         // the macrophage has left home: it stays attached by a stretchy foot
         tx += o.eat.cx;
@@ -2080,6 +3974,39 @@
         var kick = t.type === 'nk' ? (t.flash / 0.15) * 2.5 : (t.flash / 0.3) * 7;
         tx -= Math.cos(t.aim) * kick;
         ty -= Math.sin(t.aim) * kick;
+      }
+      if (t.hot > 0) {
+        // in inflamed tissue near a cut, working faster: a hot glow that beats quickly
+        var beatK = 0.5 + 0.5 * Math.sin(time * 9 + t.id);
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.r + 5 + beatK * 2.5, 0, TAU);
+        ctx.fillStyle = 'rgba(255, 96, 48, ' + (0.2 + 0.14 * beatK) + ')';
+        ctx.fill();
+      }
+      if (t.type === 'macrophage' && t.boost >= topBoost()) {
+        // a macrophage spurred on by a helper T-cell with the strongest signal there is:
+        // a red aura, slowly breathing
+        var breath = 0.5 + 0.5 * Math.sin(time * 3.2 + t.id);
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.r + 9 + breath * 3, 0, TAU);
+        ctx.fillStyle = 'rgba(232, 40, 62, ' + (0.13 + 0.07 * breath) + ')';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.r + 4.5, 0, TAU);
+        ctx.fillStyle = 'rgba(232, 40, 62, ' + (0.2 + 0.1 * breath) + ')';
+        ctx.fill();
+      }
+      if (t.job && t.job.at) {
+        // an eosinophil in the middle of its flurry: only a faint outline is left at
+        // its post, and the cell itself is at the parasite, lunging into the cut
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        Draw.tower(ctx, t.type, tx, ty, t.r, o);
+        ctx.restore();
+        var at = t.job.at;
+        o.aim = Math.atan2(at.y - at.sy, at.x - at.sx);
+        tx = at.sx + Math.cos(o.aim) * 5;
+        ty = at.sy + Math.sin(o.aim) * 5;
       }
       Draw.tower(ctx, t.type, tx, ty, t.r, o);
       drawTowerExtras(ctx, g, t, time);
@@ -2131,38 +4058,11 @@
       paint(ctx, '#e2553d', 1.5);
     }
 
-    // rocket granules: straight up off the field, then down onto the parasite
-    for (i = 0; i < g.rockets.length; i++) {
-      var rk = g.rockets[i], rp = rk.t / rk.flight, rx, ry, ra;
-      if (rp < 0.45) {
-        var up = rp / 0.45;
-        rx = rk.sx; ry = rk.sy - 22 - up * up * (rk.sy + 60); ra = -Math.PI / 2;
-      } else {
-        var dn = (rp - 0.45) / 0.55;
-        rx = rk.tx; ry = -60 + (rk.ty + 60) * dn * dn; ra = Math.PI / 2;
-        // where it is about to land
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(rk.tx, rk.ty, rk.blast * (1.5 - 0.5 * dn), 0, TAU);
-        ctx.setLineDash([7, 5]);
-        ctx.lineDashOffset = -time * 70;
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = 'rgba(255, 110, 40, ' + (0.4 + 0.6 * dn) + ')';
-        ctx.stroke();
-        ctx.restore();
-      }
-      if (time - (rk.puffT || 0) > 0.04) {
-        rk.puffT = time;
-        effects.push({ kind: 'puff', x: rx, y: ry - Math.sin(ra) * 12, life: 0.4, max: 0.4 });
-      }
-      rocketGranule(ctx, rx, ry, ra, 1.25, true, time);
-    }
-
     drawRain(ctx, g, dt);
     drawEffects(ctx, dt);
 
     // placement ghost
-    if (placing && ui.hover.on) {
+    if (placing && placing !== 'platelet' && ui.hover.on) {
       var ok = CTD.Game.canPlace(g, placing, ui.hover.x, ui.hover.y);
       var def = CTD.TOWERS[placing];
       rangeCircle(ctx, ui.hover.x, ui.hover.y, def.stats.range, ok ? 'rgba(255, 255, 255, 1)' : 'rgba(226, 60, 60, 1)');
@@ -2187,11 +4087,15 @@
 
     ctx.restore(); // end of screen shake
 
-    // clinic effects
-    if (g.serumT > 0 || g.artT > 0 || g.abxT > 0) {
+    drawCutTip(ctx, g, ui, time);
+
+    // clinic effects, and inflammation
+    var inflamed = CTD.Injury.inflamed(g);
+    if (g.serumT > 0 || g.artT > 0 || g.abxT > 0 || inflamed) {
       ctx.font = font(14);
       ctx.textAlign = 'left';
       var yy = CTD.H - 12;
+      if (inflamed) { outlined(ctx, CTD.TEXT.ui.inflame.replace('{n}', Math.round(CTD.RULES.inflameSpeed * 100)), 10, yy, '#ffb38a', 4); yy -= 20 * textScale; }
       if (g.serumT > 0) { outlined(ctx, 'Antibody serum: ' + Math.ceil(g.serumT) + 's', 10, yy, '#ffe08a', 4); yy -= 20 * textScale; }
       if (g.artT > 0) { outlined(ctx, 'HIV medicine: ' + Math.ceil(g.artT) + 's', 10, yy, '#ff9fc0', 4); yy -= 20 * textScale; }
       if (g.abxT > 0) outlined(ctx, CTD.TEXT.ui.abxActive + ': ' + Math.ceil(g.abxT) + 's', 10, yy, '#9fe8dc', 4);
@@ -2204,6 +4108,15 @@
       grad.addColorStop(0, 'rgba(255, 40, 40, 0)');
       grad.addColorStop(1, 'rgba(255, 40, 40, ' + 0.55 * Math.max(0, feverT / 0.7) + ')');
       ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, CTD.W, CTD.H);
+    }
+
+    // an open cut: the whole field is flushed red at the edges (inflammation)
+    if (tearing || CTD.Injury.anyOpen(g)) {
+      var red = ctx.createRadialGradient(CTD.W / 2, CTD.H / 2, CTD.H * 0.4, CTD.W / 2, CTD.H / 2, CTD.W * 0.72);
+      red.addColorStop(0, 'rgba(255, 60, 40, 0)');
+      red.addColorStop(1, 'rgba(255, 60, 40, ' + (0.2 + 0.07 * Math.sin(time * 3)) + ')');
+      ctx.fillStyle = red;
       ctx.fillRect(0, 0, CTD.W, CTD.H);
     }
 

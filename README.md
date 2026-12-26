@@ -10,7 +10,7 @@ Double-click `index.html`. It needs no install, no build and no internet connect
 
 To share it with a class, upload the whole folder to any static host (GitHub Pages, a school web server, an LMS file area) and give students the link to `index.html`.
 
-- **Class Mode**: 22 scripted waves, about 35 minutes: viruses in waves 1–15, bacteria in waves 16–20, a parasitic worm in waves 21–22. Briefing cards introduce each new idea and each new invader.
+- **Class Mode**: 24 scripted waves, about 40 minutes: viruses in waves 1–15, bacteria in waves 16–20, a parasitic worm from wave 21, an injury (a cut to be sealed with platelets) in wave 23, and a final wave. Briefing cards introduce each new idea and each new invader.
 - **Freeplay**: endless generated waves with every cell unlocked.
 
 Controls: click a cell in the shop, then click the tissue to place it (hold Shift to place several). Click a placed cell to upgrade or sell it. Space starts a wave or pauses; Esc cancels; 1–9 pick a cell. Touch screens work: tap instead of click.
@@ -25,9 +25,12 @@ On phones and small windows the game switches to a compact layout (playfield on 
 |---|---|
 | Any text students read: descriptions, briefing cards, encyclopedia, report card | `js/data/text.js` |
 | Cell prices, stats, upgrades, starting ATP, clinic prices, unlock waves | `js/data/towers.js` |
-| Virus, bacteria and worm health, speed, detection chance, rewards; the worm's size and armor (how little ordinary attacks do to it); Staph toxin, E. coli division, Strep tunnelling, the plague's needle and cloud; how fast each species gains antibiotic resistance | `js/data/enemies.js` |
+| How a cell's look changes as it is upgraded: at how many upgrades it gets its second look (the final one needs every upgrade at its maximum; a B cell's comes with the Plasma Cell upgrade), or which upgrades give which set of details (`forms` on each cell); the outfits themselves (`GEAR`). A look changes nothing but the drawing | `js/data/towers.js`, `js/render/draw.js` |
+| Virus, bacteria and worm health, speed, detection chance, rewards; the worm's size and armor (how little ordinary attacks do to it); Staph toxin, E. coli division, Strep tunnelling, the plague's needle and cloud; how fast each species gains antibiotic resistance; Toxoplasma's speed, health and reward | `js/data/enemies.js` |
 | Antibiotic strength and cooldown, resistance cap and decay, immune-cell health, tunnel timings, the most granules allowed on the vessel | `js/data/towers.js` (`CTD.RULES`) |
-| What arrives in each wave | `js/data/waves.js` |
+| Vessel wall cells: the wave viruses start infecting them and how often, how many viruses an infected one holds each wave, when it bursts, how long a gap lasts, how long a Strep takes to kill the wall cell at a tunnel mouth (`wallCapTime`). Toxoplasma: first wave, chance per wave, how many at most. (The wave-9 briefing card is in `text.js`; move it if you change `wallWave`.) | `js/data/towers.js` (`CTD.RULES`, the `wall...` and `toxo...` lines) |
+| An injury: how big the cut is, the size of the first rush, how long the lull after it lasts, how fast the flood then doubles and toughens, how tough and what kinds the invaders are, the price of platelets and how long a plug holds, how much faster inflamed cells work and how near the cut they must be, the size and rush of each cut in a double injury (the `cut...`, `platelet...` and `inflame...` entries) | `js/data/towers.js` (`CTD.RULES`) |
+| What arrives in each wave; which wave is the injury; how fast the waves after the last scripted one grow, how many bosses they have (`bosses`, `bossEvery`, `bossSure`), and how often one of them is an injury or a double injury (`injury`, `injuryDouble`), all in `AFTER`; the boss rule for menu Freeplay is in `generate` | `js/data/waves.js` |
 | The shape of the blood vessel | `js/sim/path.js` (`CTD.MAP.points`) |
 
 After changing numbers, run the balance check (needs Node.js):

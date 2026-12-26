@@ -29,7 +29,12 @@
     /* 20 */ { hp: 3.2, g: [['commonFast', 24, 0.35, 0], ['staph', 12, 1, 3], ['ecoli', 10, 1.5, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['tb', 4, 4, 18], ['stealth', 18, 0.7, 22], ['plague', 1, 0, 26]] },
     // Parasites: the worm, with Strep and Staph alongside so the eosinophil's repairs and healing matter.
     /* 21 */ { hp: 3.3, g: [['common', 20, 0.5, 0], ['worm', 1, 0, 5], ['strep', 8, 1.5, 8], ['stealth', 14, 0.8, 14], ['staph', 10, 1.2, 20], ['cell_common', 2, 6, 24]] },
-    /* 22 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] }
+    // A quieter wave, with no worm: time to rebuild and save up before the injury.
+    /* 22 */ { hp: 3.35, g: [['common', 18, 0.6, 0], ['staph', 8, 1.4, 5], ['stealth', 12, 0.9, 10], ['ecoli', 8, 1.6, 18], ['cell_cloaked', 2, 6, 22], ['cloaked', 12, 0.8, 26]] },
+    // An injury: nothing walks in at the entry. Everything comes through a cut (see
+    // sim/injury.js and the cut... entries of CTD.RULES), until the player seals it.
+    /* 23 */ { hp: 3.4, injury: true, g: [] },
+    /* 24 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] }
   ];
 
   // Rough "cost" of each enemy when the Freeplay generator spends its budget.
@@ -40,8 +45,34 @@
     syn_common: 70, syn_stealth: 80, syn_hiv: 90
   };
 
-  function generate(level, seed) {
-    var rng = CTD.makeRng(seed + level * 7919);
+  // After the last scripted Class wave the generator carries on from where the
+  // script stopped, and climbs slowly. Wave `after` past the script has
+  //   health  = the last scripted wave's, x `hp` per wave (compounding)
+  //   budget  = `budget` + `budgetStep` per wave, split over `groups` groups
+  //             (+1 group every `groupEvery` waves). For scale, the last scripted
+  //             wave, a finale, is worth about 850.
+  //   groups  = sized like the scripted ones: at most `cap[kind]` enemies, growing
+  //             by `capStep[kind]` per wave, `gap[kind]` seconds apart (shrinking by
+  //             `gapStep` per wave, never under `gapMin` of that), and one group
+  //             starting every `stagger` seconds instead of all at once
+  //   bosses  = at most `bosses` groups of syncytia / plague / worms (+1 every
+  //             `bossEvery` waves), each of 1 (+1 every two `bossEvery` waves). The
+  //             dice decide how many of those a wave gets, but never fewer than one
+  //             group for every `bossSure` waves past the script: the further in,
+  //             the more bosses, and no wave without one.
+  //   injury  = the fixed chance that a wave is an injury instead (see sim/injury.js),
+  //             and `injuryDouble` the chance that it is a double one (two cuts at once).
+  //             Neither ever grows. Menu Freeplay uses the same chances from wave
+  //             `injuryFreeplay`, and has its own boss rule (see `generate`).
+  var AFTER = {
+    injury: 0.10, injuryDouble: 0.05, injuryFreeplay: 10,
+    hp: 1.035, budget: 640, budgetStep: 40, groups: 8, groupEvery: 4, stagger: 5,
+    bosses: 2, bossEvery: 4, bossSure: 5,
+    cap: { virus: 24, bacteria: 10, tough: 3 }, capStep: { virus: 2, bacteria: 0.5, tough: 0.25 },
+    gap: { virus: 0.7, bacteria: 1.4, tough: 5.5 }, gapStep: 0.01, gapMin: 0.6
+  };
+
+  function poolFor(level) {
     var pool = ['common', 'commonFast', 'commonTough', 'cloaked', 'stealth', 'cell_common', 'cell_cloaked', 'cell_stealth'];
     if (level >= 5) pool.push('staph', 'ecoli');
     if (level >= 8) pool.push('strep');
@@ -50,6 +81,17 @@
     if (level >= 11) pool.push('syn_common', 'syn_stealth');
     if (level >= 14) pool.push('syn_hiv', 'plague');
     if (level >= 16) pool.push('worm');
+    return pool;
+  }
+
+  function isBoss(type) { return COST[type] >= 60; }
+
+  // Freeplay: every wave generated, on its own steeper curve. A boss group holds up
+  // to 1 boss (+1 every 9 levels), and from level 14 every wave has at least one boss
+  // group (+1 every 5 levels) whatever the dice say.
+  function generate(level, seed) {
+    var rng = CTD.makeRng(seed + level * 7919);
+    var pool = poolFor(level);
     var budget = 40 + level * level * 1.5;
     var hp = 1 + 0.12 * (level - 1);
     if (level > 16) hp *= Math.pow(1.06, level - 16);
@@ -60,23 +102,70 @@
       var share = (budget / nGroups) * (0.7 + rng() * 0.6);
       var count = Math.max(1, Math.round(share / COST[type]));
       var big = COST[type] >= 10;
-      if (COST[type] >= 60) count = Math.min(count, 1 + Math.floor(level / 12));
+      if (isBoss(type)) count = Math.min(count, 1 + Math.floor(level / 9));
       var gap = big ? 4 + rng() * 3 : Math.max(0.22, 0.9 - level * 0.02) * (0.7 + rng() * 0.6);
       groups.push([type, count, gap, i * 3 + rng() * 4]);
     }
+    sureBosses(groups, pool, rng, Math.floor((level - 9) / 5), 1 + Math.floor(level / 9), 5, nGroups * 3);
     return { hp: hp, g: groups };
   }
 
+  // Tops a wave up to `sure` boss groups, each of 1 to `each` bosses `gap` seconds
+  // apart, starting somewhere in the first `span` seconds.
+  function sureBosses(groups, pool, rng, sure, each, gap, span) {
+    var bosses = pool.filter(isBoss), have = groups.filter(function (grp) { return isBoss(grp[0]); }).length;
+    for (; bosses.length && have < sure; have++) {
+      groups.push([bosses[Math.floor(rng() * bosses.length)], 1 + Math.floor(rng() * each), gap * (0.8 + rng() * 0.4), (0.15 + 0.7 * rng()) * span]);
+    }
+  }
+
+  // Class mode, wave `n` past the end of the script (see AFTER).
+  function continueClass(n, seed) {
+    var A = AFTER, after = n - CLASS.length;
+    var rng = CTD.makeRng(seed + n * 7919);
+    var pool = poolFor(n);
+    var nGroups = A.groups + Math.floor(after / A.groupEvery);
+    var budget = A.budget + A.budgetStep * after;
+    var bossGroups = A.bosses + Math.floor(after / A.bossEvery), bossEach = 1 + Math.floor(after / (A.bossEvery * 2));
+    var tighter = Math.max(A.gapMin, 1 - A.gapStep * after);
+    var groups = [];
+    for (var i = 0; i < nGroups; i++) {
+      var type = pool[Math.floor(rng() * pool.length)];
+      // enough bosses already: draw again
+      while (isBoss(type) && bossGroups <= 0) type = pool[Math.floor(rng() * pool.length)];
+      var def = CTD.ENEMIES[type];
+      var kind = def.kind === 'virus' ? 'virus' : def.kind === 'bacteria' && COST[type] < 10 ? 'bacteria' : 'tough';
+      var share = (budget / nGroups) * (0.7 + rng() * 0.6);
+      var count = Math.max(1, Math.round(share / COST[type]));
+      if (isBoss(type)) { count = Math.min(count, bossEach); bossGroups--; }
+      else count = Math.min(count, Math.floor(A.cap[kind] + A.capStep[kind] * after));
+      var gap = A.gap[kind] * tighter * (0.75 + rng() * 0.5);
+      groups.push([type, count, gap, i * A.stagger + rng() * 4]);
+    }
+    sureBosses(groups, pool, rng, Math.floor(after / A.bossSure), bossEach, A.gap.tough * tighter, nGroups * A.stagger);
+    return { hp: CLASS[CLASS.length - 1].hp * Math.pow(A.hp, after), g: groups };
+  }
+
   CTD.Waves = {
-    // mode 'class': the first waves are scripted (the list above), later ones generated.
+    // mode 'class': the first waves are scripted (the list above), later ones generated,
+    //               picking up gently from the last scripted wave (see AFTER).
     // mode 'freeplay': every wave is generated, starting a little harder.
     get: function (mode, n, seed) {
       if (mode === 'class' && n <= CLASS.length) return CLASS[n - 1];
-      return generate(mode === 'class' ? n : n + 4, seed || 1);
+      var spec = mode === 'class' ? continueClass(n, seed || 1) : generate(n + 4, seed || 1);
+      // now and then, an injury instead: the same wave of the same game always gives the same answer
+      var first = mode === 'class' ? CLASS.length + 2 : AFTER.injuryFreeplay;
+      var roll = n >= first ? CTD.makeRng((seed || 1) * 31 + n * 104729 + 11)() : 1;
+      if (roll < AFTER.injuryDouble) return { hp: spec.hp, injury: 2, g: [] }; // two cuts at once
+      if (roll < AFTER.injuryDouble + AFTER.injury) return { hp: spec.hp, injury: true, g: [] };
+      return spec;
     },
-    // Count of each enemy type in a wave, for the "next wave" preview.
+    after: AFTER,
+    // Count of each enemy type in a wave, for the "next wave" preview. For an injury:
+    // what may come through the cut, with no numbers (it depends how long it stays open).
     summary: function (wave) {
       var out = {};
+      if (wave.injury) CTD.RULES.cutPool.forEach(function (p) { out[p[0]] = 0; });
       wave.g.forEach(function (grp) {
         out[grp[0]] = (out[grp[0]] || 0) + grp[1];
       });

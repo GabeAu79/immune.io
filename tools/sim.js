@@ -10,7 +10,7 @@ const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 ['js/util.js', 'js/data/enemies.js', 'js/data/towers.js', 'js/data/waves.js', 'js/data/text.js',
-  'js/sim/path.js', 'js/sim/tunnels.js', 'js/sim/enemies.js', 'js/sim/towers.js', 'js/sim/adaptive.js', 'js/sim/game.js'
+  'js/sim/path.js', 'js/sim/tunnels.js', 'js/sim/wall.js', 'js/sim/injury.js', 'js/sim/enemies.js', 'js/sim/towers.js', 'js/sim/adaptive.js', 'js/sim/game.js'
 ].forEach((f) => vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f }));
 const CTD = globalThis.CTD;
 const { Game, Path, Enemies } = CTD;
@@ -75,6 +75,36 @@ function tryBuild(g, bot) {
   }
 }
 
+// Once the scripted build is done, keep spending: buy the cheapest upgrade any cell
+// still has (a plain stand-in for a player who keeps strengthening their defence).
+function reinvest(g, bot) {
+  if (bot.steps[bot.i]) return;
+  for (;;) {
+    let best = null, bestCost = Infinity, bestTrack = 0;
+    g.towers.forEach((t) => {
+      for (let i = 0; i < t.def.upgrades.length; i++) {
+        const c = CTD.Towers.upgradeCost(t, i);
+        if (c !== null && c < bestCost) { best = t; bestCost = c; bestTrack = i; }
+      }
+    });
+    if (!best || g.atp < bestCost + 1600) return; // keep plenty back for neutrophils, mast cells (five to a worm by now) and platelets
+    Game.upgrade(g, best, bestTrack);
+  }
+}
+
+// An injury: the bot waits until it can afford to plug every stretch that is still open,
+// then plugs them all in one go, which seals the cut. It is never quicker than a person
+// could be: nothing in the first REACT seconds. (opts.platelets: false to never plug.)
+const REACT = 4;
+function sealCut(g) {
+  g.cuts.forEach((c) => { // (a double injury: one cut at a time, as each can be afforded)
+    if (c.state !== 'open' || c.t < REACT) return;
+    const open = c.segs.filter((s) => !(s.plug > 0));
+    if (g.atp < open.length * CTD.RULES.plateletCost) return;
+    open.forEach((s) => CTD.Injury.plug(g, s));
+  });
+}
+
 function play(name, steps, opts) {
   opts = opts || {};
   const g = Game.create({ mode: opts.mode || 'class', seed: opts.seed || 7 });
@@ -84,6 +114,7 @@ function play(name, steps, opts) {
   let prevLeaks = {};
   while (!g.over && g.wave < maxWave) {
     tryBuild(g, bot);
+    if (opts.reinvest) reinvest(g, bot);
     if (opts.beforeWave) opts.beforeWave(g, bot);
     Game.startWave(g);
     let ticks = 0;
@@ -91,6 +122,7 @@ function play(name, steps, opts) {
       Game.step(g, DT);
       if (opts.onTick) opts.onTick(g, bot);
       g.events.length = 0;
+      if (opts.platelets !== false) sealCut(g);
       if (++ticks % 30 === 0) tryBuild(g, bot);
       if (ticks > 60 * 600) throw new Error(name + ': wave ' + g.wave + ' never ended');
     }
@@ -193,7 +225,7 @@ function fightBacteria(opts) {
     if (!opts.noMast && g.time - (bot.mastT || 0) > 3) {
       // ...ideally where an eosinophil can reach it, so the mark is not wasted
       const worm = g.enemies.find((e) => !e.dead && e.kind === 'parasite' && !e.marked);
-      const covered = worm && g.towers.some((t) => t.type === 'eosinophil' && !t.job && CTD.dist(t.x, t.y, worm.x, worm.y) < CTD.Towers.range(t) - 15);
+      const covered = worm && g.towers.some((t) => t.type === 'eosinophil' && (!t.job || (t.job.go && !t.job.next)) && CTD.dist(t.x, t.y, worm.x, worm.y) < CTD.Towers.range(t) - 15);
       if (worm && (covered || g.time - (bot.mastT || 0) > 9) && g.atp >= CTD.TOWERS.mast.cost && Game.unlocked(g, 'mast')) {
         const s = spotByPath(g, 'mast', Math.min(g.path.length - 40, worm.d + 15), (bot.mastSide = -(bot.mastSide || 1)));
         if (s && Game.place(g, 'mast', s.x, s.y)) bot.mastT = g.time;
@@ -234,13 +266,59 @@ const full = play('Full adaptive chain, in range', chain(55, 55), { onTick: figh
 const noArt = play('Full chain, never uses HIV medicine', chain(55, 55), { onTick: (g, bot) => { if (g.wave > 15) fightBacteria()(g, bot); } });
 check('ignoring HIV medicine costs helper T-cells', noArt.g.stats.helpersLost > full.g.stats.helpersLost);
 check('full chain wins all ' + CTD.RULES.classWaves + ' waves', !full.g.over && full.g.wave === CTD.RULES.classWaves && full.g.won);
-console.log('  (' + (full.g.stats.mastBursts || 0) + ' mast cells, ' + (full.g.stats.rockets || 0) + ' rockets, ' + (full.g.stats.granulesUsed || 0) + ' granules used)');
+console.log('  (' + (full.g.stats.mastBursts || 0) + ' mast cells, ' + (full.g.stats.strikes || 0) + ' flurries, ' + (full.g.stats.granulesUsed || 0) + ' granules used)');
 console.log('  (' + full.g.stats.abxDoses + ' antibiotic doses, ' + full.g.stats.cellsLost + ' cells lost to toxins, ' + (full.g.stats.tunnels || 0) + ' tunnels, ' +
   (full.g.stats.divisions || 0) + ' E. coli divisions, resistance ' + CTD.BACTERIA_ORDER.map((a) => a + ' ' + Math.round(Game.resistance(full.g, a) * 100) + '%').join(', ') + ')');
+console.log('  (' + (full.g.stats.wallInfected || 0) + ' wall cells infected, ' + (full.g.stats.wallLysed || 0) + ' burst by themselves, ' + (full.g.stats.tunnelsThrough || 0) + ' Strep through a gap, ' +
+  (full.g.stats.toxoCaught || 0) + ' Toxoplasma caught, ' + (full.g.stats.toxoCysts || 0) + ' asleep in the wall)');
 const noAbx = play('Full chain, no antibiotics', chain(55, 55), { onTick: fightBacteria({ noAbx: true }) });
 const noNets = play('Full chain, antibiotics only', chain(55, 55), { onTick: fightBacteria({ noNets: true }) });
 const noWorm = play('Full chain, no mast or eosinophils', chainNoEos(55, 55), { onTick: fightBacteria({ noMast: true }) });
 check('without mast cells and eosinophils the worm gets through (lost on wave ' + CTD.RULES.parasiteWave + ')', noWorm.g.over && noWorm.g.wave === CTD.RULES.parasiteWave && noWorm.g.stats.leakBy.worm > 0);
+
+// Carrying on after the last scripted wave: the generated waves should pick up
+// where the script stopped, not jump.
+(function () {
+  const R = CTD.RULES, last = R.classWaves, bossy = (t) => CTD.ENEMIES[t].boss || /^syn_/.test(t);
+  const lastHp = CTD.Waves.get('class', last, 7).hp;
+  let worstStep = 0, mostBosses = 0, biggest = 0, tightest = 99, prev = lastHp;
+  for (let seed = 1; seed <= 20; seed++) {
+    prev = lastHp;
+    for (let n = last + 1; n <= last + 6; n++) {
+      const w = CTD.Waves.get('class', n, seed);
+      worstStep = Math.max(worstStep, w.hp / prev - 1);
+      prev = w.hp;
+      mostBosses = Math.max(mostBosses, w.g.filter((grp) => bossy(grp[0])).reduce((a, grp) => a + grp[1], 0));
+      w.g.forEach((grp) => {
+        if (CTD.ENEMIES[grp[0]].kind === 'virus') biggest = Math.max(biggest, grp[1]);
+        if (CTD.ENEMIES[grp[0]].kind === 'bacteria' && !bossy(grp[0]) && grp[1] > 1) tightest = Math.min(tightest, grp[2]);
+      });
+    }
+  }
+  const scripted = [].concat.apply([], Array.from({ length: last }, (_, n) => CTD.Waves.get('class', n + 1, 7).g));
+  const scriptedBiggest = Math.max.apply(null, scripted.filter((grp) => CTD.ENEMIES[grp[0]].kind === 'virus').map((grp) => grp[1]));
+  check('after wave ' + last + ' enemy health never rises more than ' + (worstStep * 100).toFixed(1) + '% from one wave to the next', worstStep < 0.05);
+  check('the next six waves have at most ' + mostBosses + ' bosses each, and virus groups of at most ' + biggest + ' (the script\'s biggest is ' + scriptedBiggest + ')',
+    mostBosses <= 3 && biggest <= scriptedBiggest * 1.25);
+  check('bacteria still arrive spaced out (' + tightest.toFixed(2) + ' s apart at the closest)', tightest >= 0.9);
+  // One game is a poor guide here: the same bot dies anywhere from wave 24 to 34 depending
+  // on which waves it is dealt. So: three different sets of waves after the script, and
+  // it has to get three waves into at least two of them. (It never adds a cell after
+  // the script ends, so a player should do better.)
+  const get = CTD.Waves.get, ends = [];
+  for (let trial = 0; trial < 3; trial++) {
+    CTD.Waves.get = (mode, n, seed) => get(mode, n, n > last ? (seed || 1) + trial * 101 : seed);
+    try {
+      const on = play('Full chain, carries on (' + (trial + 1) + ' of 3)', chain(55, 55), {
+        onTick: fightBacteria(), waves: last + 3, reinvest: true,
+        beforeWave: (g) => { if (g.wave === last) g.health = 100; } // judge the new waves, not the old damage
+      });
+      ends.push(on.g.over ? on.g.wave - 1 : on.g.wave);
+    } finally { CTD.Waves.get = get; }
+  }
+  check('the same defence, topped up with upgrades, gets through wave ' + (last + 3) + ' in at least two of three continuations (got through ' + ends.join(', ') + ')',
+    ends.filter((w) => w >= last + 3).length >= 2);
+})();
 const ignore = play('Full chain, ignores bacteria', chain(55, 55), { onTick: useArtWhenNeeded });
 check('ignoring the bacteria loses, after wave ' + (CTD.RULES.bacteriaWave - 1), ignore.g.over && ignore.g.wave >= CTD.RULES.bacteriaWave);
 check('adaptive cells learned the stealth antigen', full.g.towers.some((t) => t.type === 'bcell' && t.learned.stealth));
@@ -650,38 +728,70 @@ console.log('\nStrep: tunnels');
   const sites = Game.create().sites;
   check('the vessel has ' + sites.length + ' weak spots, each a real shortcut (' + sites.map((s) => Math.round(s.len) + ' px of tissue for ' + (s.dB - s.dA) + ' px of vessel').join('; ') + ')',
     sites.length >= 1 && sites.every((s) => s.dB - s.dA > s.len * 2));
+  const g0 = Game.create();
+  check('each runs from the middle of one whole wall cell to the middle of another, on the sides of the vessel that face each other',
+    g0.sites.every((s) => {
+      const A = g0.wall[s.capA], B = g0.wall[s.capB];
+      const ux = (s.bx - s.ax) / s.len, uy = (s.by - s.ay) / s.len;
+      const outA = (-Math.sin(A.ang) * ux + Math.cos(A.ang) * uy) * A.side, outB = (-Math.sin(B.ang) * ux + Math.cos(B.ang) * uy) * B.side;
+      return A.x === s.ax && A.y === s.ay && B.x === s.bx && B.y === s.by && A.d === s.dA && B.d === s.dB && A.cap && B.cap && outA > 0.25 && outB < -0.25;
+    }));
   const site = sites[0], speed = CTD.ENEMIES.strep.speed;
   hold(CTD.ENEMIES.strep.tunnel, 'chance', 1, () => {
     const g = bare(14);
     const digger = Enemies.spawn(g, 'strep', site.dA - 20, { hpMul: 1 });
     const walker = Enemies.spawn(g, 'tb', site.dA - 30, { hpMul: 1 }); // too slow to matter; just a witness
-    let started = -1, opened = -1, healed = -1, out = -1, followers = 0, maxInside = 0;
-    for (let i = 0; i < 6; i++) Enemies.spawn(g, 'common', site.dA - 60 - i * 15, { hpMul: 1 });
+    let started = -1, opened = -1, healed = -1, out = -1, followers = 0, maxInside = 0, breached = -1, dugEarly = 0, farEarly = false;
+    const capA = g.wall[site.capA], capB = g.wall[site.capB];
+    // the viruses arrive once the wall cell is dead: there is nothing to follow before that
+    const lag = CTD.ENEMIES.common.speed * (R.wallCapTime + 1.5);
+    for (let i = 0; i < 6; i++) Enemies.spawn(g, 'common', site.dA - lag - i * 15, { hpMul: 1 });
+    let tbIn = -1, tbOut = -1;
     run(g, 60, (evs, t) => {
+      if (tbIn < 0 && walker.tunnel) tbIn = t;
+      if (tbIn >= 0 && tbOut < 0 && !walker.tunnel && walker.d >= site.dB) tbOut = t;
       evs.forEach((e) => {
         if (e.type === 'tunnelStart' && started < 0) started = t;
         if (e.type === 'tunnelOpen' && opened < 0) opened = t;
         if (e.type === 'tunnelHealed' && healed < 0) healed = t;
+        if (e.type === 'wallBreach' && breached < 0) breached = t;
       });
+      if (started >= 0 && breached < 0 && g.tunnels[0]) dugEarly = Math.max(dugEarly, g.tunnels[0].dug);
+      if (opened < 0 && capB.state !== 'ok') farEarly = true;
       const inside = g.enemies.filter((e) => e.tunnel).length;
       maxInside = Math.max(maxInside, inside);
       followers = Math.max(followers, g.enemies.filter((e) => e.tunnel && e.type === 'common').length);
       if (out < 0 && !digger.tunnel && digger.d >= site.dB) out = t;
     });
-    const digTime = opened - started;
-    check('a Strep leaves the vessel and digs slowly (' + digTime.toFixed(1) + ' s for ' + Math.round(site.len) + ' px)',
-      started >= 0 && Math.abs(digTime - site.len / CTD.ENEMIES.strep.tunnel.digSpeed) < 0.6);
+    check('a Strep has to kill the wall cell in its way first: ' + (breached - started).toFixed(1) + ' s, and nothing is dug until then',
+      started >= 0 && Math.abs(breached - started - R.wallCapTime) < 0.2 && dugEarly === 0);
+    const digTime = opened - breached;
+    check('then it digs slowly (' + digTime.toFixed(1) + ' s for ' + Math.round(site.len) + ' px) and breaks out through the wall cell at the far end, which is whole until then',
+      Math.abs(digTime - site.len / CTD.ENEMIES.strep.tunnel.digSpeed) < 0.6 && !farEarly);
     check('it comes out further down the vessel sooner than by walking (' + out.toFixed(1) + ' s vs ' + ((site.dB - site.dA + 20) / speed).toFixed(1) + ' s)',
       out > 0 && out < (site.dB - site.dA) / speed);
     check('some of the viruses behind it follow (' + followers + ' of 6), not all', followers >= 1 && followers < 6);
     check('the tunnel heals ' + (healed - opened).toFixed(1) + ' s after opening, and nothing is left inside',
       Math.abs(healed - opened - (R.tunnelOpen + site.len / 2 / R.tunnelHeal)) < 0.3 && g.tunnels.length === 0 && !g.enemies.some((e) => e.tunnel));
-    check('the slow TB never took the tunnel or was carried through it', walker.dead || walker.d < site.dB);
+    check('a slow TB is never carried through: ' + (tbIn < 0 ? 'it did not take the tunnel' : tbOut < 0 ? 'it took the tunnel and was pushed back out' : 'it crossed in ' + (tbOut - tbIn).toFixed(1) + ' s at its own speed'),
+      tbIn < 0 || tbOut < 0 || tbOut - tbIn >= site.len / CTD.ENEMIES.tb.speed - 0.5);
+    check('both wall cells are replaced once the tunnel has healed', capA.state === 'ok' && capB.state === 'ok' && !capA.hold && !capB.hold);
+
+    // kill the Strep while it is still at the wall: the cell recovers and there is no tunnel
+    const gW = bare(14);
+    const dW = Enemies.spawn(gW, 'strep', site.dA - 5, { hpMul: 1 });
+    run(gW, R.wallCapTime * 0.6);
+    const capW = gW.wall[site.capA], hurtW = capW.hurt, tnW = gW.tunnels[0];
+    dW.dead = true;
+    let saved = false, dugW = tnW ? tnW.dug : -1;
+    run(gW, 3, (evs) => evs.forEach((e) => { if (e.type === 'wallSaved') saved = true; }));
+    check('kill the Strep while it is at the wall (cell ' + Math.round(hurtW * 100) + '% gone) and the cell recovers: no tunnel',
+      hurtW > 0.4 && hurtW < 0.8 && dugW === 0 && saved && capW.state === 'ok' && capW.hurt === 0 && gW.tunnels.length === 0);
 
     // healing pushes stragglers back out of the nearer end
     const g2 = bare(14);
     Enemies.spawn(g2, 'strep', site.dA - 5, { hpMul: 1 });
-    run(g2, site.len / CTD.ENEMIES.strep.tunnel.digSpeed + R.tunnelOpen + 0.3);
+    run(g2, R.wallCapTime + site.len / CTD.ENEMIES.strep.tunnel.digSpeed + R.tunnelOpen + 0.5);
     const tn = g2.tunnels[0];
     const late = Enemies.spawn(g2, 'tb', site.dA + 1, { hpMul: 1 });
     late.tunnel = tn; late.ts = tn.len * 0.3; // a slow one a third of the way in as it starts to close
@@ -692,7 +802,7 @@ console.log('\nStrep: tunnels');
     const g3 = bare(14);
     const d3 = Enemies.spawn(g3, 'strep', site.dA - 5, { hpMul: 1 });
     const f3 = Enemies.spawn(g3, 'tb', site.dA + 1, { hpMul: 1 });
-    run(g3, 3);
+    run(g3, R.wallCapTime + 2);
     f3.tunnel = g3.tunnels[0]; f3.ts = 5;
     run(g3, 1);
     d3.dead = true;
@@ -1001,46 +1111,97 @@ console.log('\nEosinophil: tunnel repairs');
   });
 })();
 
-console.log('\nEosinophil: rocket granule');
+console.log('\nEosinophil: flash-step flurry');
 (function () {
   const S = CTD.TOWERS.eosinophil.stats;
-  hold(CTD.ENEMIES.worm, 'speed', 0, () => hold(S, 'stock', 0, () => { // no granules: only the rocket
+  hold(CTD.ENEMIES.worm, 'speed', 0, () => hold(S, 'stock', 0, () => { // no granules: only the flurry
     const g = bare(26);
     g.inWave = false;
     const worm = Enemies.spawn(g, 'worm', 600, { hpMul: 10 });
     const spot = spotByPath(g, 'eosinophil', 600, 1), spot2 = spotByPath(g, 'eosinophil', 600, -1);
     const eo = put(g, 'eosinophil', spot.x, spot.y), eo2 = put(g, 'eosinophil', spot2.x, spot2.y);
     run(g, 5);
-    check('an unmarked worm in range: no rocket', !eo.job && !eo2.job && g.rockets.length === 0 && worm.hp === worm.maxHp);
+    check('an unmarked worm in range: it stays at its post', !eo.job && !eo2.job && worm.hp === worm.maxHp);
     function fire() {
       worm.marked = true;
-      let armed = 0, launchAt = -1, hitAt = -1;
-      run(g, 8, (evs, t) => evs.forEach((e) => {
-        if (e.type === 'rocketArm') armed++;
-        if (e.type === 'rocketLaunch') launchAt = t;
-        if (e.type === 'rocketHit') hitAt = t;
-      }));
-      return { armed, launchAt, hitAt };
+      const hpStart = worm.hp;
+      let armed = 0, goAt = -1, backAt = -1, hitAt = -1, early = false, away = 0, onWorm = true;
+      const cuts = [];
+      run(g, 8, (evs, t) => {
+        evs.forEach((e) => {
+          if (e.type === 'strikeArm') armed++;
+          if (e.type === 'strikeGo') goAt = t;
+          if (e.type === 'strikeBack') backAt = t;
+          if (e.type === 'strikeHit') hitAt = t;
+          if (e.type === 'strikeCut') {
+            cuts.push(e);
+            // every blink is onto the worm's body: between its head and its tail, and beside it
+            const d = worm.d - CTD.ENEMIES.worm.length;
+            let near = 1e9;
+            for (let q = d; q <= worm.d; q += 4) { const p = CTD.Path.posAt(g.path, q); near = Math.min(near, CTD.dist(p.x, p.y, e.x, e.y)); }
+            if (near > worm.radius + 2) onWorm = false;
+          }
+        });
+        if (hitAt < 0 && worm.hp < hpStart) early = true;
+        if (g.towers.some((c) => c.job && c.job.at)) away++;
+      });
+      const far = Math.max(...cuts.map((c) => CTD.dist(c.cx, c.cy, worm.x, worm.y)));
+      return { armed, goAt, backAt, hitAt, early, away: away / 60, cuts, onWorm, far };
     }
     const hp0 = worm.hp, a = fire();
-    check('a marked worm: it builds a rocket for ' + a.launchAt.toFixed(1) + ' s, and it lands ' + (a.hitAt - a.launchAt).toFixed(1) + ' s after launch',
-      Math.abs(a.launchAt - S.armTime) < 0.1 && Math.abs(a.hitAt - a.launchAt - S.flight) < 0.1);
-    check('the rocket does ' + Math.round(hp0 - worm.hp) + ' damage and uses up the mark', hp0 - worm.hp === S.rocketDamage && !worm.marked && !worm.claim);
-    check('one mark, one rocket, even with two eosinophils in range', a.armed === 1 && (g.stats.rockets || 0) === 1);
+    check('a marked worm: it makes granules for ' + a.goAt.toFixed(1) + ' s, then flash-steps', Math.abs(a.goAt - S.armTime) < 0.1);
+    check('it blinks to ' + a.cuts.length + ' places along the worm, as far as ' + Math.round(a.far) + ' px from its head',
+      a.cuts.length === S.slashes && a.onWorm && a.far > CTD.ENEMIES.worm.length * 0.6 &&
+      new Set(a.cuts.map((c) => Math.round(c.cx) + ',' + Math.round(c.cy))).size === S.slashes);
+    check('it is away from its post for ' + a.away.toFixed(2) + ' s and back ' + (a.backAt - a.goAt).toFixed(2) + ' s after it left',
+      Math.abs(a.backAt - a.goAt - S.flurry) < 0.05 && Math.abs(a.away - S.flurry) < 0.05 && !eo.job && !eo2.job);
+    check('the cuts open ' + (a.hitAt - a.backAt).toFixed(2) + ' s after it is back, ' + (a.hitAt - a.goAt).toFixed(1) + ' s after it left (the rocket took 1.2 s), and not before',
+      Math.abs(a.hitAt - a.backAt - S.beat) < 0.05 && Math.abs(a.hitAt - a.goAt - 1.2) < 0.05 && !a.early);
+    check('the flurry does ' + Math.round(hp0 - worm.hp) + ' damage and uses up the mark', hp0 - worm.hp === S.strikeDamage && !worm.marked && !worm.claim);
+    check('one mark, one flurry, even with two eosinophils in range', a.armed === 1 && (g.stats.strikes || 0) === 1);
     level(eo, 2, 3); level(eo2, 2, 3);
-    const b = fire();
-    check('Rapid Response: the rocket is ready in ' + b.launchAt.toFixed(1) + ' s', Math.abs(b.launchAt - eo.s.armTime) < 0.1 && eo.s.armTime < S.armTime / 2);
+    const hpB = worm.hp, b = fire();
+    check('Rapid Response: it is ready in ' + b.goAt.toFixed(1) + ' s', Math.abs(b.goAt - eo.s.armTime) < 0.1 && eo.s.armTime < S.armTime / 2);
+    check('and makes ' + b.cuts.length + ' slashes in the same ' + (b.hitAt - b.goAt).toFixed(1) + ' s for the same ' + Math.round(hpB - worm.hp) + ' damage',
+      b.cuts.length === S.slashes + 4 && Math.abs(b.hitAt - b.goAt - S.flurry - S.beat) < 0.05 && hpB - worm.hp === S.strikeDamage);
     worm.marked = true;
     worm.tagT = 99;
     const hp1 = worm.hp;
     run(g, 8);
-    check('a worm tagged with antibodies takes double (' + Math.round(hp1 - worm.hp) + ')', hp1 - worm.hp === S.rocketDamage * 2);
+    check('a worm tagged with antibodies takes double (' + Math.round(hp1 - worm.hp) + ')', hp1 - worm.hp === S.strikeDamage * 2);
     worm.marked = true;
     run(g, 0.5);
     const builder = eo.job ? eo : eo2;
     Game.sell(g, builder);
     run(g, 6);
-    check('if the eosinophil building it is sold, another takes over the mark', !worm.marked && (g.stats.rockets || 0) === 4);
+    check('if the eosinophil getting ready is sold, another takes over the mark', !worm.marked && (g.stats.strikes || 0) === 4);
+    // one target only: a second worm lying on top of the first, and a bacterium and a
+    // virus right beside its head, are not touched
+    const other = Enemies.spawn(g, 'worm', worm.d + 10, { hpMul: 10 });
+    const near = Enemies.spawn(g, 'ecoli', worm.d + 20, { hpMul: 100 });
+    const virus = Enemies.spawn(g, 'commonTough', worm.d + 5, { hpMul: 100 });
+    hold(CTD.ENEMIES.ecoli, 'speed', 0, () => hold(CTD.ENEMIES.commonTough, 'speed', 0, () => {
+      worm.marked = true;
+      worm.tagT = 0;
+      const w0 = worm.hp;
+      run(g, 6);
+      check('the flurry hits one parasite and nothing else: ' + Math.round(w0 - worm.hp) + ' to its target, ' + Math.round(other.maxHp - other.hp) +
+        ' to a second worm lying on it, ' + Math.round(near.maxHp - near.hp) + ' to a bacterium and ' + Math.round(virus.maxHp - virus.hp) + ' to a virus beside its head',
+        w0 - worm.hp === S.strikeDamage && other.hp === other.maxHp && near.hp === near.maxHp && virus.hp === virus.maxHp);
+    }));
+  }));
+  // two marked worms in range of one eosinophil: it readies the second during the first flurry
+  hold(CTD.ENEMIES.worm, 'speed', 0, () => hold(S, 'stock', 0, () => {
+    const g = bare(27);
+    g.inWave = false;
+    const w1 = Enemies.spawn(g, 'worm', 600, { hpMul: 10 }), w2 = Enemies.spawn(g, 'worm', 640, { hpMul: 10 });
+    const spot = spotByPath(g, 'eosinophil', 620, 1);
+    put(g, 'eosinophil', spot.x, spot.y);
+    w1.marked = w2.marked = true;
+    const go = [], hit = [];
+    run(g, 10, (evs, t) => evs.forEach((e) => { if (e.type === 'strikeGo') go.push(t); if (e.type === 'strikeHit') hit.push(t); }));
+    check('two marked worms: the second flurry starts ' + (go[1] - go[0]).toFixed(1) + ' s after the first (as the rockets did), and both land',
+      go.length === 2 && hit.length === 2 && Math.abs(go[1] - go[0] - S.armTime) < 0.1 && !w1.marked && !w2.marked && !w1.claim && !w2.claim);
   }));
 })();
 
@@ -1100,6 +1261,634 @@ console.log('\nDeveloper mode');
     g.enemies.length === types.length * 2 && g.enemies.every((e) => e.maxHp === e.def.hp * 3));
   for (let i = 0; i < 120; i++) { Game.step(g, DT); g.events.length = 0; }
   check('spawned enemies move down the vessel outside a wave', g.enemies.some((e) => e.d > 50));
+})();
+
+console.log('\nVessel wall cells');
+(function () {
+  const R = CTD.RULES, len0 = Game.create({ seed: 1 }).path.length;
+  const wave = (n) => ({ hp: 1, g: [] });
+  function quiet(seed, atWave) { // a game in an open, empty wave
+    const g = bare(seed);
+    g.wave = atWave === undefined ? R.wallWave : atWave;
+    return g;
+  }
+  function infectAt(g, d) { // send a virus into the wall about d along the vessel
+    const v = Enemies.spawn(g, 'common', d - 30, { hpMul: 1 });
+    v.homing = d;
+    run(g, 2);
+    return g.enemies.find((e) => e.wallCell && !e.dead);
+  }
+  function nextWave(g) { // an empty wave, held open
+    g.queue = [];
+    g.enemies.forEach((e) => { if (!e.wallCell) e.dead = true; });
+    run(g, 0.1);
+    const get = CTD.Waves.get;
+    CTD.Waves.get = wave;
+    try { Game.startWave(g); } finally { CTD.Waves.get = get; }
+    g.queue = g.queue.filter((q) => q.type !== 'toxo').concat([{ t: 9999, type: 'common' }]);
+  }
+
+  // layout
+  const g0 = bare(31), W = g0.wall;
+  let closest = 1e9, inside = 0;
+  for (let i = 0; i < W.length; i++) {
+    if (Path.nearest(g0.path, W[i].x, W[i].y).dist < CTD.MAP.vesselHalfWidth - 1) inside++;
+    for (let j = i + 1; j < W.length; j++) closest = Math.min(closest, CTD.dist(W[i].x, W[i].y, W[j].x, W[j].y));
+  }
+  const left = W.filter((c) => c.side < 0).length;
+  check(W.length + ' wall cells line the vessel (' + left + ' on one side, ' + (W.length - left) + ' on the other), ' + closest.toFixed(0) + ' px apart at the closest, none in the bloodstream',
+    W.length > 150 && Math.abs(left - W.length / 2) < W.length * 0.08 && closest > 15 && inside === 0);
+  check('a cell can still be placed right beside the vessel', !!spotByPath(g0, 'macrophage', 600, 1));
+
+  // when, and how often
+  const cls = Game.create({ seed: 1 }), fp = Game.create({ seed: 1, mode: 'freeplay' });
+  const at = (g, w) => { g.wave = w; return CTD.Wall.chance(g); };
+  check('no virus can infect a wall cell before wave ' + R.wallWave + ' (Freeplay: ' + R.wallWaveFreeplay + '); then ' + (R.wallChance * 100) + '% of them, at most ' + (R.wallChanceMax * 100) + '%',
+    at(cls, R.wallWave - 1) === 0 && at(cls, R.wallWave) === R.wallChance && at(cls, 60) === R.wallChanceMax &&
+    at(fp, R.wallWaveFreeplay - 1) === 0 && at(fp, R.wallWaveFreeplay) === R.wallChance);
+  const gA = quiet(32, R.wallWave - 1);
+  for (let i = 0; i < 500; i++) Enemies.spawn(gA, i % 2 ? 'common' : 'stealth', 0);
+  const gB = quiet(32, R.wallWave + 4), pB = CTD.Wall.chance(gB);
+  for (let i = 0; i < 3000; i++) Enemies.spawn(gB, i % 3 === 0 ? 'hiv' : i % 3 === 1 ? 'common' : 'ecoli', 0);
+  const marked = gB.enemies.filter((e) => e.homing), share = marked.length / 1000;
+  check('before that wave no virus is headed for the wall; after it ' + (share * 100).toFixed(1) + '% of common viruses are (chance ' + (pB * 100).toFixed(1) + '%), and no HIV or bacteria',
+    gA.enemies.every((e) => !e.homing) && Math.abs(share - pB) < 0.02 && marked.every((e) => e.type === 'common') &&
+    marked.every((e) => e.homing > 50 && e.homing < len0 - 100));
+
+  // a virus gets in
+  const g = quiet(33), atp0 = g.atp, hp0 = g.health;
+  const cell = infectAt(g, 700);
+  check('a virus that reaches its wall cell goes in: no reward, nothing leaks, and the cell is now an infected cell',
+    !!cell && cell.kind === 'cell' && cell.wallCell.state === 'inf' && Math.abs(cell.wallCell.d - 700) < 30 &&
+    !g.enemies.some((e) => e.type === 'common') && g.atp === atp0 && g.health === hp0 && g.stats.wallInfected === 1);
+  const x0 = cell.x, y0 = cell.y;
+  run(g, 5);
+  check('it stays in the wall, holding ' + cell.load + ' viruses', cell.x === x0 && cell.y === y0 && cell.load === R.wallLoad[0] &&
+    Path.nearest(g.path, cell.x, cell.y).dist > CTD.MAP.vesselHalfWidth);
+  g.queue = [];
+  run(g, 0.2);
+  check('it does not hold up the end of the wave', !g.inWave && !cell.dead);
+  nextWave(g);
+  const l1 = cell.load;
+  nextWave(g);
+  const l2 = cell.load;
+  check('it holds more viruses each wave: ' + R.wallLoad[0] + ', ' + l1 + ', ' + l2, l1 === R.wallLoad[1] && l2 === R.wallLoad[2] && !cell.dead);
+  nextWave(g);
+  let burstAt = -1, out = 0, healed = -1;
+  const atp1 = g.atp;
+  run(g, 14, (evs, t) => evs.forEach((e) => { if (e.type === 'wallLyse') { burstAt = t; out = e.count; } }));
+  const loose = g.enemies.filter((e) => e.type === 'common' && !e.dead).length;
+  const hole = cell.wallCell;
+  check('in the wave after that it bursts by itself (' + burstAt.toFixed(1) + ' s in): ' + loose + ' viruses loose, no reward, and a gap in the wall',
+    burstAt > 2 && burstAt < 12 && out === R.wallLyse && loose === R.wallLyse && cell.dead && hole.state === 'gap' && hole.messy &&
+    g.atp === atp1 && g.stats.wallLysed === 1 && g.stats.bursts === 0);
+  g.enemies.forEach((e) => { e.dead = true; });
+  run(g, R.wallRegrow, (evs, t) => evs.forEach((e) => { if (e.type === 'wallRegrow' && healed < 0) healed = t + 14 - burstAt; }));
+  check('the cell next to it divides and fills the gap ' + healed.toFixed(0) + ' s after the burst', hole.state === 'ok' && Math.abs(healed - R.wallRegrow) < 1);
+
+  // treated like any infected cell
+  const gN = quiet(34), cN = infectAt(gN, 700);
+  put(gN, 'nk', cN.x + 50, cN.y);
+  let clean = 0, born = 0;
+  const n0 = gN.atp;
+  run(gN, 8, (evs) => evs.forEach((e) => { if (e.type === 'clean') clean++; if (e.type === 'shed' || e.type === 'burst') born++; }));
+  check('an NK cell kills it cleanly: no viruses, +' + (gN.atp - n0) + ' ATP', cN.dead && clean === 1 && born === 0 &&
+    !gN.enemies.some((e) => e.kind === 'virus') && gN.atp - n0 === CTD.ENEMIES.wall_common.reward + CTD.ENEMIES.wall_common.cleanBonus);
+  const holeN = cN.wallCell, wasGap = holeN.state === 'gap' && !holeN.messy;
+  run(gN, R.wallRegrowClean + 1);
+  check('a cleanly killed wall cell is replaced within ' + R.wallRegrowClean + ' s', wasGap && holeN.state === 'ok');
+  const gM = quiet(35), cM = infectAt(gM, 700);
+  gM.wave = R.wallWave - 1; // the freed viruses are not to go back into the wall
+  cM.load = 5;
+  put(gM, 'macrophage', cM.x + 40, cM.y);
+  let freed = 0, bursts = 0;
+  run(gM, 0.05);
+  const before = gM.nextId;
+  for (let i = 0; i < 1200 && !cM.dead; i++) { Game.step(gM, DT); gM.events.forEach((e) => { if (e.type === 'burst') bursts++; }); gM.events.length = 0; }
+  freed = gM.nextId - before;
+  check('a macrophage that chews it open sets free the ' + freed + ' viruses inside', cM.dead && bursts === 1 && freed === 5 && cM.wallCell.messy !== false && gM.stats.bursts === 1);
+  const gK = quiet(36), cK = infectAt(gK, 700);
+  const kt = put(gK, 'killerT', cK.x + 60, cK.y);
+  kt.known = kt.known || {};
+  gK.vaccine.common = 99; // trained
+  run(gK, 12);
+  check('a trained killer T-cell kills it cleanly too', cK.dead && gK.stats.cleanKills === 1 && gK.stats.bursts === 0);
+
+  // no more than wallMax at once
+  const gC = quiet(37);
+  for (let i = 0; i < R.wallMax + 3; i++) infectAt(gC, 400 + i * 90);
+  check('at most ' + R.wallMax + ' wall cells are infected at once; later viruses just carry on',
+    CTD.Wall.count(gC, 'inf') === R.wallMax && gC.enemies.filter((e) => e.type === 'common' && !e.dead).length === 3);
+
+  // Strep and a gap
+  hold(CTD.ENEMIES.strep.tunnel, 'chance', 0, () => {
+    const gS = quiet(38), c = gS.wall.find((w) => w.site && !w.cap && gS.sites.every((s) => Math.abs(w.d - s.dA) > 90));
+    const s1 = Enemies.spawn(gS, 'strep', c.d - 20);
+    run(gS, 2);
+    const ignored = gS.tunnels.length === 0 && !s1.tunnel;
+    c.state = 'gap'; c.messy = true; c.t = 999;
+    const s2 = Enemies.spawn(gS, 'strep', c.d - 20);
+    let opened = 0;
+    run(gS, 1.5, (evs) => evs.forEach((e) => { if (e.type === 'tunnelOpen') opened++; }));
+    const tn = gS.tunnels[0];
+    check('a Strep that is not going to dig walks past a healthy wall, but goes straight through a gap where a cell burst: the tunnel is open at once',
+      ignored && !!tn && tn.state === 'open' && tn.dug === tn.len && s2.tunnel === tn && opened === 1 && gS.stats.tunnelsThrough === 1);
+    check('that tunnel starts at the burst cell and ends at another whole wall cell, which it breaks out through',
+      tn.ax === c.x && tn.ay === c.y && tn.capA === c.id && gS.wall[tn.capB].x === tn.bx && gS.wall[tn.capB].y === tn.by && gS.wall[tn.capB].state === 'gap' && gS.wall[tn.capB].hold === tn.id);
+    const gS2 = quiet(38), site = gS2.sites[0], capCell = gS2.wall[site.capA];
+    capCell.state = 'gap'; capCell.messy = true; capCell.t = 999;
+    const s3 = Enemies.spawn(gS2, 'strep', site.dA - 20);
+    run(gS2, 1.5);
+    check('if the wall cell at one of the usual weak spots has burst, that tunnel opens at once as well', gS2.tunnels.length === 1 && gS2.tunnels[0].state === 'open' && !!s3.tunnel);
+    const gS4 = quiet(38);
+    for (let i = 0; i < 40; i++) infectAt(gS4, gS4.sites[0].dA - 60 + i * 3);
+    check('viruses never move into the wall cells at the ends of a weak spot', gS4.wall.filter((w) => w.cap).every((w) => w.state === 'ok'));
+    const gS3 = quiet(38), c3 = gS3.wall.find((w) => w.id === c.id);
+    c3.state = 'gap'; c3.messy = false; c3.t = 999;
+    Enemies.spawn(gS3, 'strep', c3.d - 20);
+    run(gS3, 2);
+    check('the gap left by a clean kill does not let Strep through', gS3.tunnels.length === 0);
+    const noWay = gS.wall.filter((w) => !w.site).length;
+    check(gS.wall.filter((w) => w.site).length + ' of the ' + gS.wall.length + ' wall cells have a shortcut behind them; a gap anywhere else leads nowhere', noWay > gS.wall.length / 2 && noWay < gS.wall.length);
+  });
+
+  // eosinophil
+  const gE = quiet(39), cE = gE.wall.find((w) => Math.abs(w.d - 700) < 15);
+  cE.state = 'gap'; cE.messy = true; cE.t = R.wallRegrow;
+  const spot = spotByPath(gE, 'eosinophil', 700, cE.side);
+  put(gE, 'eosinophil', spot.x, spot.y);
+  let fixedAt = -1;
+  run(gE, R.wallRegrow, (evs, t) => evs.forEach((e) => { if (e.type === 'wallRegrow') fixedAt = t; }));
+  check('with an eosinophil in reach the gap is filled in ' + fixedAt.toFixed(0) + ' s instead of ' + R.wallRegrow,
+    Math.abs(fixedAt - R.wallRegrow / CTD.TOWERS.eosinophil.stats.repair) < 1);
+})();
+
+console.log('\nToxoplasma');
+(function () {
+  const R = CTD.RULES, T = CTD.ENEMIES.toxo;
+  const g = bare(41), atp0 = g.atp, hp0 = g.health;
+  const cat = Enemies.spawn(g, 'toxo', 0);
+  const goal = cat.homing;
+  let told = 0;
+  run(g, 0.1, (evs) => evs.forEach((e) => { if (e.type === 'toxo') told++; }));
+  const fastest = Math.max(...Object.keys(CTD.ENEMIES).filter((k) => k !== 'toxo').map((k) => CTD.ENEMIES[k].speed));
+  check('it runs faster than anything else (' + T.speed + ' px/s; the fastest virus does ' + fastest + ')', T.speed > fastest);
+  let settled = -1;
+  run(g, 30, (evs, t) => evs.forEach((e) => { if (e.type === 'toxoSettle') settled = t; }));
+  const cyst = g.wall.find((c) => c.state === 'cyst');
+  check('left alone it slips into a wall cell ' + Math.round(100 * (cyst ? cyst.d : 0) / g.path.length) + '% of the way along and goes to sleep: no harm, no reward',
+    cat.dead && !!cyst && Math.abs(cyst.d - goal) < 45 && goal >= g.path.length * T.settle.from && goal <= g.path.length * T.settle.to &&
+    g.health === hp0 && g.atp === atp0 && g.stats.leaks === 0 && g.stats.toxoCysts === 1);
+  run(g, 60);
+  check('and it stays asleep there, doing nothing', cyst.state === 'cyst' && g.health === hp0 && g.enemies.every((e) => e.dead || e.type !== 'toxo'));
+
+  // it always gets into a cell, even if the ones it wanted are taken
+  const g2 = bare(42);
+  const cat2 = Enemies.spawn(g2, 'toxo', 0);
+  g2.wall.forEach((c) => { if (Math.abs(c.d - cat2.homing) < 200) c.state = 'gap'; });
+  run(g2, 40);
+  check('if the wall is broken where it wanted to go, it takes the next healthy cell', cat2.dead && g2.wall.some((c) => c.state === 'cyst') && g2.health === hp0);
+  let everyTime = true;
+  for (let seed = 50; seed < 90 && everyTime; seed++) {
+    const gx = bare(seed);
+    Enemies.spawn(gx, 'toxo', 0);
+    run(gx, 25);
+    everyTime = CTD.Wall.count(gx, 'cyst') === 1 && gx.health === hp0;
+  }
+  check('40 more, each in a different game: every one is in a wall cell before the end', everyTime);
+
+  // caught
+  const g3 = bare(43), a3 = g3.atp;
+  const cat3 = Enemies.spawn(g3, 'toxo', 300);
+  const spot = spotByPath(g3, 'macrophage', 380, 1);
+  const mac = put(g3, 'macrophage', spot.x, spot.y);
+  mac.s.damage = 500;
+  let caught = false;
+  run(g3, 5, (evs) => evs.forEach((e) => { if (e.type === 'pop' && e.toxo) caught = true; }));
+  check('a macrophage that catches it first earns +' + (g3.atp - a3) + ' ATP', cat3.dead && caught && g3.atp - a3 === T.reward && T.reward >= 100 &&
+    g3.stats.toxoCaught === 1 && CTD.Wall.count(g3, 'cyst') === 0);
+  const g4 = bare(44);
+  const cat4 = Enemies.spawn(g4, 'toxo', 300);
+  hold(T, 'speed', 0, () => {
+    const s4 = spotByPath(g4, 'nk', 300, 1), s5 = spotByPath(g4, 'killerT', 300, -1);
+    put(g4, 'nk', s4.x, s4.y);
+    put(g4, 'killerT', s5.x, s5.y);
+    g4.vaccine.common = 99;
+    run(g4, 6);
+  });
+  check('NK cells and killer T-cells leave it alone', cat4.hp === cat4.maxHp && g4.shots.length === 0);
+
+  // how often
+  let most = 0, total = 0, games = 0, early = 0, tooMany = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const gw = Game.create({ seed: seed });
+    let n = 0;
+    for (let w = 1; w <= R.classWaves; w++) {
+      gw.wave = w;
+      gw.queue = [];
+      CTD.Wall.startWave(gw);
+      const here = gw.queue.filter((q) => q.type === 'toxo').length;
+      if (here > 1) tooMany++;
+      if (here && w < R.toxoWave) early++;
+      n += here;
+      // each one that turns up goes to sleep in the wall
+      for (let k = 0; k < here; k++) gw.wall.find((c) => c.state === 'ok').state = 'cyst';
+    }
+    most = Math.max(most, n);
+    total += n;
+    games++;
+  }
+  check('in Class mode about ' + (total / games).toFixed(1) + ' turn up per game (never before wave ' + R.toxoWave + ', never two in a wave, at most ' + most + ')',
+    early === 0 && tooMany === 0 && most <= R.toxoMax && total / games > 0.8 && total / games < 2.5);
+})();
+
+console.log('\nInjury: the cut');
+(function () {
+  const R = CTD.RULES, I = CTD.Injury, W = CTD.Waves;
+  const lastScripted = R.classWaves, injuryWave = [...Array(lastScripted).keys()].map((i) => i + 1).filter((n) => W.get('class', n, 1).injury);
+  const plagueWave = [...Array(lastScripted).keys()].map((i) => i + 1).find((n) => W.get('class', n, 1).g.some((grp) => grp[0] === 'plague'));
+  check('Class mode has one injury wave (wave ' + injuryWave.join(', ') + '), ' + (injuryWave[0] - plagueWave) + ' waves after the plague first appears (wave ' + plagueWave + '), after a wave with no worm in it, and nothing walks in at the entry',
+    injuryWave.length === 1 && injuryWave[0] - plagueWave >= 3 && injuryWave[0] < lastScripted &&
+    !W.get('class', injuryWave[0] - 1, 1).g.some((grp) => grp[0] === 'worm') && W.get('class', injuryWave[0], 1).g.length === 0);
+
+  // the shape
+  const g0 = Game.create({ seed: 3 });
+  let none = 0, badCount = 0, late = 0, shared = 0, close = 0, far = 0, shapes = {}, sizes = [];
+  for (let s = 1; s <= 300; s++) {
+    const c = I.plan(g0, s * 7919 + 23 * 131 + 5);
+    if (!c) { none++; continue; }
+    if (c.segs.length < R.cutStretches[0] || c.segs.length > R.cutStretches[1]) badCount++;
+    if (c.segs.some((q) => q.d > g0.path.length * R.cutReachPath)) late++;
+    if (new Set(c.segs.map((q) => q.cell)).size !== c.segs.length) shared++;
+    if (c.spine.some((p) => Path.nearest(g0.path, p.x, p.y).dist < CTD.MAP.vesselHalfWidth + I.RIFT + 10)) close++;
+    if (c.segs.some((q) => q.flen > R.cutReach)) far++;
+    shapes[c.spine.map((p) => Math.round(p.x) + ',' + Math.round(p.y)).join(' ')] = true;
+    sizes.push((c.spine.length - 1) * 10);
+  }
+  check('300 cuts: room is always found, each has ' + R.cutStretches.join(' or ') + ' stretches, each stretch its own wall cell to come in by, all in the first ' + Math.round(R.cutReachPath * 100) + '% of the vessel',
+    none === 0 && badCount === 0 && late === 0 && shared === 0 && far === 0);
+  check('the rift itself never touches the vessel, is ' + Math.min(...sizes) + ' to ' + Math.max(...sizes) + ' px long, and no two of the 300 are the same shape',
+    close === 0 && Math.min(...sizes) >= R.cutLength[0] * 0.8 - 10 && Object.keys(shapes).length === 300);
+  const again = I.plan(g0, 4242), again2 = I.plan(g0, 4242);
+  check('the same game and wave always give the same cut', JSON.stringify(again) === JSON.stringify(again2));
+
+  // cells in the way
+  function crowded(seed) {
+    const g = bare(seed);
+    g.queue = [];
+    for (let d = 100; d < g.path.length * 0.6; d += 45) for (const side of [1, -1]) {
+      for (const off of [42, 78]) {
+        const a = Path.posAt(g.path, d - 4), b = Path.posAt(g.path, d + 4), p = Path.posAt(g.path, d), len = Math.hypot(b.x - a.x, b.y - a.y);
+        const x = p.x - (b.y - a.y) / len * side * off, y = p.y + (b.x - a.x) / len * side * off;
+        if (Game.canPlace(g, 'macrophage', x, y)) put(g, 'macrophage', x, y);
+      }
+    }
+    return g;
+  }
+  let moved = 0, onCut = 0, illegal = 0, lost = 0, cells = 0, furthest = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const g = crowded(seed), before = g.towers.map((t) => ({ t, x: t.x, y: t.y }));
+    cells = g.towers.length;
+    I.start(g);
+    before.forEach((b) => { if (b.t.x !== b.x || b.t.y !== b.y) { moved++; furthest = Math.max(furthest, CTD.dist(b.x, b.y, b.t.x, b.t.y)); } });
+    if (g.towers.length !== cells || g.towers.some((t) => t.dead)) lost++;
+    g.towers.forEach((t) => {
+      if (I.clearance(g.cut, t.x, t.y) < t.r + 3) onCut++;
+      if (Path.nearest(g.path, t.x, t.y).dist < CTD.MAP.vesselHalfWidth + t.r - 2 || t.x < t.r || t.y < t.r || t.x > CTD.W - t.r || t.y > CTD.H - t.r ||
+        g.towers.some((o) => o !== t && CTD.dist(o.x, o.y, t.x, t.y) < o.r + t.r + 2)) illegal++;
+    });
+  }
+  check('a field crowded with ' + cells + ' cells, 12 cuts: ' + (moved / 12).toFixed(1) + ' cells a cut are pushed aside (up to ' + Math.round(furthest) + ' px), none is lost, none is left on the cut, and every one ends up on free ground',
+    moved / 12 >= 2 && lost === 0 && onCut === 0 && illegal === 0);
+  const gp = crowded(2);
+  I.start(gp);
+  const sp = gp.cut.spine[Math.round(gp.cut.spine.length / 2)];
+  check('nothing can be placed on the cut', !Game.canPlace(gp, 'neutrophil', sp.x, sp.y) && !Game.canPlace(gp, 'neutrophil', (gp.cut.segs[0].jx + gp.cut.segs[0].fx) / 2, (gp.cut.segs[0].jy + gp.cut.segs[0].fy) / 2));
+
+  // the flood
+  function injured(seed) { // an empty wave with a cut just started
+    const g = Game.create({ seed: seed });
+    g.wave = 22;
+    Game.startWave(g);
+    return g;
+  }
+  const g1 = injured(11), c1 = g1.cut;
+  const atp0 = g1.atp;
+  run(g1, R.cutOpenTime - 0.1);
+  const quietOpening = c1.state === 'opening' && g1.enemies.length === 0 && g1.atp === atp0 && !I.canPlug(g1, c1.segs[0]);
+  run(g1, 0.2);
+  check('the wave after 22 opens a cut: for ' + R.cutOpenTime + ' s it tears open and nothing comes through, and nothing can be plugged',
+    !!c1 && quietOpening && c1.state === 'open');
+  check('once it is open the wall cell at each entry point is gone, and no ATP is handed out for it',
+    g1.atp === atp0 && c1.segs.every((s) => g1.wall[s.cell].state === 'gap' && g1.wall[s.cell].hold === c1.id));
+  let born = 0, entered = 0, wrongPlace = 0, paid = 0, atEntry = 0;
+  const seen = new Set();
+  hold(R, 'cutRate', 0, () => hold(R, 'cutDouble', Infinity, () => {
+    run(g1, R.cutBurstTime + 12, () => {
+      g1.enemies.forEach((e) => {
+        if (!seen.has(e.id) && !e.child && !e.wallCell) { seen.add(e.id); born++; if (!e.cut || !e.fromCut) wrongPlace++; if (e.d < 80) atEntry++; }
+        if (!e.cut && !e.entered && !e.child && !e.wallCell) { e.entered = true; entered++; if (!c1.segs.some((s) => Math.abs(s.d - e.d) < 3)) wrongPlace++; }
+      });
+    });
+  }));
+  check('the first rush is ' + R.cutBurst + ' pathogens in ' + R.cutBurstTime + ' s. Every one starts inside the cut and joins the vessel at one of its ' + c1.segs.length + ' entry points; none walks in at the entry',
+    born === R.cutBurst && entered > R.cutBurst * 0.8 && wrongPlace === 0 && atEntry === 0);
+  const kinds = {};
+  let n = 0;
+  hold(R, 'cutBurst', 400, () => { const gk = injured(12); run(gk, R.cutOpenTime + R.cutBurstTime + 0.1, () => gk.enemies.forEach((e) => { if (!e.counted && e.fromCut && !e.child) { e.counted = true; n++; kinds[e.kind] = (kinds[e.kind] || 0) + 1; } })); });
+  check('mostly bacteria, some free viruses (' + Math.round(kinds.bacteria / n * 100) + '% bacteria, ' + Math.round(kinds.virus / n * 100) + '% viruses of ' + n + '), E. coli among them',
+    kinds.bacteria / n > 0.5 && kinds.bacteria / n < 0.8 && kinds.virus / n > 0.2 && !kinds.cell && !kinds.parasite && R.cutPool.some((p) => p[0] === 'ecoli'));
+  // killing them pays as usual: that is the only extra income in an injury
+  const gf = injured(13);
+  run(gf, R.cutOpenTime + 1);
+  const victim = gf.enemies.find((e) => e.kind === 'bacteria'), atpV = gf.atp;
+  Enemies.damage(gf, victim, 1e6, { kind: 'innate', tower: null });
+  check('a pathogen that came through the cut pays its usual ATP when it is killed (+' + (gf.atp - atpV) + ' for a ' + victim.def.name + ')', victim.dead && gf.atp === atpV + victim.def.reward);
+
+  // after the rush: a lull, then twice as many every cutDouble seconds, and tougher
+  const gr = injured(14);
+  const per = [0, 0, 0, 0, 0, 0, 0];
+  let ids = new Set(), hpEarly = 0, hpLate = 0;
+  run(gr, R.cutOpenTime + 70, (evs, t) => {
+    gr.enemies.forEach((e) => {
+      if (ids.has(e.id) || !e.cut || e.cut.s >= 2 || e.child) return;
+      ids.add(e.id);
+      per[Math.min(6, Math.floor(Math.max(0, t - R.cutOpenTime) / 10))]++;
+      if (e.type === 'staph') { if (t - R.cutOpenTime < R.cutBurstTime + R.cutLull) hpEarly = e.maxHp; else hpLate = e.maxHp; }
+    });
+    gr.enemies.forEach((e) => { e.dead = true; }); // (so the field does not fill up)
+    gr.health = 100;
+  });
+  const lullEnd = R.cutBurstTime + R.cutLull;
+  check('left open, it lets in ' + per.join(', ') + ' pathogens in each 10 s: a rush, a lull until ' + lullEnd + ' s, then twice as many every ' + R.cutDouble + ' s',
+    per[0] > per[1] * 2 && per[2] <= per[1] * 1.5 && per[3] > per[2] && per[4] > per[3] * 1.6 && per[5] > per[4] * 1.6 && per[6] > per[5] * 1.6 && per[6] > per[0]);
+  check('and what comes through late is tougher (a Staph has ' + Math.round(hpEarly) + ' health in the first ' + lullEnd + ' s, ' + Math.round(hpLate) + ' after 70 s)',
+    hpEarly > 0 && hpLate > hpEarly * 1.8);
+  let most = 0;
+  const gc = injured(16);
+  run(gc, R.cutOpenTime + 150, () => { most = Math.max(most, gc.enemies.filter((e) => !e.child).length); gc.health = 100; });
+  check('however long it is open, no more than ' + R.cutCrowd + ' at a time are let onto the field (most seen: ' + most + ')', most <= R.cutCrowd + 6 && most > R.cutCrowd * 0.8);
+  check('the wave cannot end while the cut is open, however empty the field is', gr.inWave && gr.cut.state === 'open');
+
+  // inflammation: cells near the cut work faster
+  const gi = injured(15), ci = gi.cut;
+  const nearSpot = (() => { // free ground close to the cut, and far from it
+    for (let r = 30; r < 110; r += 5) for (let k = 0; k < 24; k++) {
+      const x = ci.x + Math.cos(k / 24 * 6.283) * r, y = ci.y + Math.sin(k / 24 * 6.283) * r;
+      if (Game.canPlace(gi, 'bcell', x, y)) return { x, y };
+    }
+  })();
+  const nearCell = put(gi, 'bcell', nearSpot.x, nearSpot.y), farCell = put(gi, 'bcell', 740, 300);
+  run(gi, 0.5);
+  const calm = nearCell.hot === 0 && farCell.hot === 0;
+  run(gi, R.cutOpenTime);
+  check('while the cut is open, a cell ' + Math.round(I.clearance(ci, nearCell.x, nearCell.y)) + ' px from it works ' + Math.round(nearCell.hot * 100) + '% faster; one ' + Math.round(I.clearance(ci, farCell.x, farCell.y)) + ' px away does not, and nobody does while it is still tearing open',
+    calm && nearCell.hot === R.inflameSpeed && farCell.hot === 0 && I.clearance(ci, farCell.x, farCell.y) > R.inflameRange);
+  // measured: how fast each cools down
+  nearCell.cd = farCell.cd = 100;
+  const atpI = gi.atp;
+  hold(R, 'cutBurst', 0, () => hold(R, 'cutRate', 0, () => run(gi, 10)));
+  check('in 10 s the near cell gets through ' + (100 - nearCell.cd).toFixed(1) + ' s of work, the far one ' + (100 - farCell.cd).toFixed(1) + ' s; and inflammation pays no ATP',
+    Math.abs((100 - nearCell.cd) - 10 * (1 + R.inflameSpeed)) < 0.3 && Math.abs((100 - farCell.cd) - 10) < 0.3 && gi.atp === atpI);
+
+  console.log('\nInjury: platelets');
+  hold(R, 'cutBurst', 0, () => {
+    const g = injured(21), c = g.cut;
+    run(g, R.cutOpenTime + 0.1);
+    g.atp = R.plateletCost - 1;
+    const poor = I.plug(g, c.segs[0]);
+    g.atp = 5000;
+    const ok = I.plug(g, c.segs[0]), twice = I.plug(g, c.segs[0]);
+    check('platelets cost ' + R.plateletCost + ' ATP for one stretch; not with less, and not twice on the same stretch',
+      !poor && ok && !twice && g.atp === 5000 - R.plateletCost && c.segs[0].plug === R.plateletTime);
+    let from0 = 0, fromOthers = 0, fell = -1;
+    const known = new Set();
+    run(g, R.plateletTime + 12, (evs, t) => {
+      g.atp = 5000;
+      evs.forEach((e) => { if (e.type === 'plugFall') fell = t; });
+      g.enemies.forEach((e) => {
+        if (known.has(e.id)) return;
+        known.add(e.id);
+        if (e.cut && e.cut.seg === c.segs[0]) { if (fell < 0) from0++; } else if (fell < 0) fromOthers++;
+      });
+      g.enemies.forEach((e) => { if (!e.cut) e.dead = true; });
+      g.health = 100;
+    });
+    const after = [...known].length;
+    check('a plugged stretch lets nothing in (0 through it, ' + fromOthers + ' through the others) until the plug is washed away ' + fell.toFixed(1) + ' s later',
+      from0 === 0 && fromOthers > 10 && Math.abs(fell - R.plateletTime) < 0.2 && c.segs[0].plug === 0 && c.state === 'open');
+    let resumed = 0;
+    run(g, 15, () => { g.enemies.forEach((e) => { if (e.cut && e.cut.seg === c.segs[0] && !e.again) { e.again = true; resumed++; } if (!e.cut) e.dead = true; }); g.health = 100; });
+    check('then that stretch is open again (' + resumed + ' through it in the next 15 s)', resumed > 0);
+    // all but one, one after another, is not enough: the first has gone by the time the last is plugged
+    const g2 = injured(22), c2 = g2.cut;
+    run(g2, R.cutOpenTime + 0.1);
+    g2.atp = 50000;
+    const gap = R.plateletTime / (c2.segs.length - 1) + 0.5;
+    c2.segs.forEach((s) => { I.plug(g2, s); if (c2.state === 'open') run(g2, gap, () => { g2.enemies.forEach((e) => { e.dead = true; }); g2.health = 100; g2.atp = 50000; }); });
+    check('plugging them too slowly (one every ' + gap.toFixed(1) + ' s) never seals it: the first plug is gone before the last is in',
+      c2.state === 'open' && c2.segs.some((s) => !(s.plug > 0)));
+    // all at once
+    const g3 = injured(23), c3 = g3.cut;
+    run(g3, R.cutOpenTime + 3);
+    g3.atp = 5000;
+    const cells = c3.segs.map((s) => g3.wall[s.cell]);
+    let sealedEv = 0;
+    c3.segs.forEach((s, i) => { const done = I.plug(g3, s); if (i < c3.segs.length - 1 && (c3.state !== 'open' || !done)) sealedEv = -99; });
+    const atpS = g3.atp;
+    check('every stretch plugged at the same time seals the cut for good (' + c3.segs.length + ' x ' + R.plateletCost + ' ATP)',
+      sealedEv === 0 && c3.state === 'sealed' && g3.atp === 5000 - c3.segs.length * R.plateletCost && g3.stats.cutsSealed === 1);
+    let late = 0, ended = -1;
+    const had = new Set(g3.enemies.map((e) => e.id));
+    run(g3, 40, (evs, t) => {
+      g3.enemies.forEach((e) => { if (!had.has(e.id)) late++; e.dead = true; });
+      evs.forEach((e) => { if (e.type === 'waveEnd' && ended < 0) ended = t; });
+    });
+    check('nothing more comes through, the wave ends once the field is clear, the inflammation ends with it, and the scab is gone ' + R.cutFadeTime + ' s after that',
+      late === 0 && ended >= 0 && ended < 1 && g3.cut === null && g3.atp === atpS + R.waveBonusBase + R.waveBonusPerWave * g3.wave && g3.towers.every((t) => !t.hot));
+    check('the wall cells at the entry points grow back, and cells can be placed where the cut was',
+      cells.every((w) => w.state === 'ok' && !w.hold) && Game.canPlace(g3, 'neutrophil', c3.spine[2].x, c3.spine[2].y));
+  });
+  // sealed at once, the rush still comes
+  const gq = injured(24), cq = gq.cut;
+  run(gq, R.cutOpenTime + 0.1);
+  gq.atp = 5000;
+  cq.segs.forEach((s) => I.plug(gq, s));
+  let rush = gq.enemies.length;
+  const got = new Set(gq.enemies.map((e) => e.id));
+  let stillWave = true;
+  run(gq, R.cutBurstTime + 0.5, () => { gq.enemies.forEach((e) => { if (!got.has(e.id) && !e.child) { got.add(e.id); rush++; } e.dead = !e.cut; }); if (!gq.inWave) stillWave = false; gq.health = 100; });
+  check('sealed the moment it opens, the first rush still arrives (' + rush + ' of ' + R.cutBurst + ': they were in the wound already), and the wave waits for it', rush === R.cutBurst && cq.state === 'sealed');
+
+  console.log('\nInjury: in a whole game');
+  const inj = injuryWave[0];
+  const stats = full.g.stats;
+  check('the full chain is cut once, seals it with ' + stats.platelets + ' doses of platelets, and ' + stats.cutEnemies + ' pathogens came through',
+    stats.cuts === 1 && stats.cutsSealed === 1 && stats.platelets >= R.cutStretches[0] && stats.platelets <= R.cutStretches[1] && stats.cutEnemies >= R.cutBurst);
+  const open = play('Full chain, never uses platelets', chain(55, 55), { onTick: fightBacteria(), platelets: false, waves: inj, beforeWave: (g) => { if (g.wave === inj - 1) g.health = 100; } });
+  check('the same defence, at full health, that never plugs the cut is overwhelmed in that wave (after ' + Math.round(open.g.waveClock) + ' s and ' + open.g.stats.cutEnemies + ' pathogens)',
+    open.g.over && open.g.wave === inj && open.g.waveClock > 40 && open.g.waveClock < 240);
+  // With nothing in the bank: three games, each with a differently shaped cut. (One game
+  // proves little: a cut that opens far from the defence is much harder than one beside it.)
+  const poor = [0, 1, 2].map((v) => play('Full chain, no ATP when it is cut (' + (v + 1) + ')', chain(55, 55), {
+    onTick: fightBacteria({ noNets: true }), waves: inj,
+    beforeWave: (g) => { if (g.wave === inj - 1) { g.health = 100; g.atp = 0; g.stats.cuts = v; } }
+  }).g);
+  const held = poor.filter((g) => !g.over && g.cut === null || (!g.over && g.cut && g.cut.state !== 'open'));
+  check('with no ATP at all when the cut opens, it can still be sealed on what killing the first rush earns: ' + held.length + ' of 3 differently shaped cuts survived (health left: ' + poor.map((g) => Math.round(g.health)).join(', ') + ')',
+    held.length >= 2);
+
+  // endless waves: a fixed chance, never more often later on
+  const A = W.after, want = A.injury + A.injuryDouble;
+  let count = 0, twins = 0, total = 0, firstHalf = 0, early = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    for (let w = lastScripted + 1; w <= lastScripted + 200; w++) {
+      const inj = W.get('class', w, seed).injury;
+      total++;
+      if (inj) { count++; if (inj === 2) twins++; if (w <= lastScripted + 100) firstHalf++; if (w < lastScripted + 2) early++; }
+    }
+  }
+  let fp = 0, fpTwins = 0, fpTotal = 0, fpEarly = 0;
+  for (let seed = 1; seed <= 40; seed++) for (let w = 1; w <= 200; w++) { fpTotal++; const inj = W.get('freeplay', w, seed).injury; if (inj) { fp++; if (inj === 2) fpTwins++; if (w < A.injuryFreeplay) fpEarly++; } }
+  const near = (got, aim) => Math.abs(got - aim) < aim * 0.25;
+  check('after the script ' + (count / total * 100).toFixed(1) + '% of waves are an injury, ' + (twins / total * 100).toFixed(1) + '% of all waves a double one (set: ' + Math.round(A.injury * 100) + '% + ' + Math.round(A.injuryDouble * 100) + '%). ' + firstHalf + ' in the first 100 waves, ' + (count - firstHalf) + ' in the next 100, over 40 games: no more often later. Never straight after the final wave',
+    near(count / total, want) && near(twins / total, A.injuryDouble) && Math.abs(firstHalf - (count - firstHalf)) < count * 0.25 && early === 0);
+  check('menu Freeplay: ' + (fp / fpTotal * 100).toFixed(1) + '% of waves, ' + (fpTwins / fpTotal * 100).toFixed(1) + '% double, none in the first ' + (A.injuryFreeplay - 1),
+    near(fp / (fpTotal * (200 - A.injuryFreeplay + 1) / 200), want) && near(fpTwins / (fpTotal * (200 - A.injuryFreeplay + 1) / 200), A.injuryDouble) && fpEarly === 0);
+
+  console.log('\nInjury: a double injury');
+  let both = 0, apart = 1e9, sameCell = 0, small = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const g = Game.create({ seed: seed });
+    g.wave = 30;
+    if (I.start(g, 2) !== 2) continue;
+    both++;
+    const [a, b] = g.cuts;
+    a.spine.forEach((p) => { apart = Math.min(apart, I.clearance(b, p.x, p.y)); });
+    b.spine.forEach((p) => { apart = Math.min(apart, I.clearance(a, p.x, p.y)); });
+    const cells = a.segs.concat(b.segs).map((q) => q.cell);
+    if (new Set(cells).size !== cells.length) sameCell++;
+    if (g.cuts.some((c) => (c.spine.length - 1) * 10 > R.cutLength[1] * R.cutTwinSize + 10)) small++;
+  }
+  check('two cuts open at once in ' + both + ' of 60 games (otherwise one), never closer than ' + Math.round(apart) + ' px to each other, each stretch with a wall cell of its own, each cut ' + Math.round(R.cutTwinSize * 100) + '% of the usual length at most',
+    both >= 54 && apart > 20 && sameCell === 0 && small === 0);
+  hold(R, 'cutRate', 0, () => {
+    const g = Game.create({ seed: 31 });
+    g.wave = 30;
+    g.health = 1e9;
+    Game.startWave(g);
+    g.queue = [];
+    g.cuts = [];
+    g.cut = null;
+    g.inWave = true;
+    const n = I.start(g, 2), [a, b] = g.cuts;
+    let born = 0;
+    const seen = new Set(), from = new Map();
+    run(g, R.cutOpenTime + R.cutBurstTime + 1, () => { g.enemies.forEach((e) => { if (!seen.has(e.id) && e.fromCut && !e.child && !e.wallCell) { seen.add(e.id); born++; from.set(e.cut.seg, 1); } e.dead = !e.cut; }); });
+    const each = Math.round(R.cutBurst * R.cutTwinBurst);
+    check('both tear open together, and each has a first rush of ' + each + ' (' + born + ' pathogens in all, through all ' + (a.segs.length + b.segs.length) + ' stretches)',
+      n === 2 && a.state === 'open' && b.state === 'open' && born === each * 2 && from.size === a.segs.length + b.segs.length);
+    const mid = (c) => c.spine[Math.round(c.spine.length / 2)];
+    check('nothing can be placed on either of them', !Game.canPlace(g, 'neutrophil', mid(a).x, mid(a).y) && !Game.canPlace(g, 'neutrophil', mid(b).x, mid(b).y));
+    g.atp = 5000;
+    a.segs.forEach((q) => I.plug(g, q));
+    const oneSealed = a.state === 'sealed' && b.state === 'open' && g.atp === 5000 - a.segs.length * R.plateletCost;
+    let through = 0;
+    g.enemies.forEach((e) => { e.counted = true; }); // (the last of the first rush is still on its way through)
+    hold(R, 'cutRate', 2, () => run(g, 5, () => { g.enemies.forEach((e) => { if (e.cut && !e.counted) { e.counted = true; if (a.segs.includes(e.cut.seg)) through++; } e.dead = !e.cut; }); }));
+    check('each is sealed on its own: plugging every stretch of one seals that one (' + a.segs.length + ' x ' + R.plateletCost + ' ATP), nothing more comes through it, and the other stays open and keeps the wave going',
+      oneSealed && through === 0 && g.inWave && b.state === 'open' && I.pending(g));
+    b.segs.slice(0, -1).forEach((q) => I.plug(g, q));
+    const notYet = b.state === 'open';
+    I.plug(g, b.segs[b.segs.length - 1]);
+    let ended = false;
+    run(g, 30, (evs) => { g.enemies.forEach((e) => { e.dead = true; }); evs.forEach((e) => { if (e.type === 'waveEnd') ended = true; }); });
+    check('when the second is sealed too the wave can end, both scabs fade, and the ground is free again',
+      notYet && ended && g.cuts.length === 0 && g.cut === null && g.stats.cutsSealed === 2 && Game.canPlace(g, 'neutrophil', mid(a).x, mid(a).y) && Game.canPlace(g, 'neutrophil', mid(b).x, mid(b).y));
+  });
+})();
+
+// ---------------------------------------------------------------- upgrade looks
+(function () {
+  console.log('\nUpgrade looks');
+  const L = CTD.Towers.look;
+  const g = bare(3);
+  g.atp = 1e6;
+  const fresh = (type) => put(g, type, 300, 300);
+  const buy = (t, key, n) => { const i = t.def.upgrades.findIndex((u) => u.key === key); for (let k = 0; k < (n || t.def.upgrades[i].costs.length); k++) Game.upgrade(g, t, i); };
+  const evolved = () => { const e = g.events.filter((ev) => ev.type === 'evolve'); g.events.length = 0; return e; };
+  const withForms = CTD.TOWER_ORDER.filter((k) => CTD.TOWERS[k].forms);
+  check('every cell that can be upgraded has three looks, and the single-use cells have none (' + withForms.join(', ') + ')',
+    CTD.TOWER_ORDER.every((k) => {
+      const d = CTD.TOWERS[k], F = d.forms;
+      if (!d.upgrades.length) return !F && L(fresh(k)).stage === 1;
+      if (!F || L(fresh(k)).stage !== 1) return false;
+      const keys = d.upgrades.filter((u) => !u.locked).map((u) => u.key);
+      if (F.attack) return F.attack.concat(F.support).sort().join() === keys.slice().sort().join();
+      const total = d.upgrades.reduce((n, u) => n + u.costs.length, 0);
+      return F.second >= 2 && F.second < total && (!F.final || keys.includes(F.final));
+    }));
+
+  // a cell with one job: its second look by how many upgrades it has, its final one
+  // only when everything is at its maximum
+  let ok = true;
+  const stages = [];
+  ['nk', 'dc', 'helperT', 'killerT'].forEach((type) => {
+    const t = fresh(type), second = t.def.forms.second;
+    const total = t.def.upgrades.reduce((n, u) => n + u.costs.length, 0);
+    let n = 0;
+    t.def.upgrades.forEach((u, i) => { for (let k = 0; k < u.costs.length; k++) { Game.upgrade(g, t, i); n++; if (L(t).stage !== (n >= total ? 3 : n >= second ? 2 : 1)) ok = false; } });
+    const ev = evolved();
+    if (n !== total || ev.length !== 2 || ev[0].stage !== 2 || ev[1].stage !== 3 || ev[0].tower !== t || L(t).attack || L(t).support) ok = false;
+    stages.push(type + ' ' + second + ' of ' + total);
+  });
+  check('cells with one job get their second look at a number of upgrades, whichever they are (' + stages.join(', ') + '), their final look only with every upgrade at its maximum, and say so once each time', ok);
+
+  // the B cell: its final look is the Plasma Cell upgrade
+  const b1 = fresh('bcell'), b2 = fresh('bcell');
+  buy(b1, 'speed'); buy(b1, 'range'); buy(b1, 'damage');
+  const noPlasma = L(b1).stage;
+  buy(b2, 'plasma');
+  const early = L(b2), bare2 = early.stage === 3 && !early.kit;
+  const e1 = evolved().length;
+  buy(b2, 'speed', 2);
+  const still = !L(b2).kit && evolved().length === 0;
+  buy(b2, 'range', 1);
+  const geared = L(b2).stage === 3 && L(b2).kit && evolved().length === 1;
+  buy(b1, 'plasma');
+  const last = evolved().length === 1;
+  check('a B cell with every other upgrade is still in its second look (' + noPlasma + '). The Plasma Cell upgrade alone gives the final one, without the gear of the second; it gets that gear with ' + CTD.TOWERS.bcell.forms.second + ' other upgrades, as any B cell does',
+    noPlasma === 2 && bare2 && e1 === 2 && still && geared && last && L(b1).stage === 3 && L(b1).kit);
+
+  // cells with two jobs: one set of details for each
+  ok = true;
+  ['macrophage', 'eosinophil'].forEach((type) => {
+    const F = CTD.TOWERS[type].forms, a = fresh(type), s = fresh(type);
+    F.attack.forEach((k, i) => { buy(a, k, i === F.attack.length - 1 ? CTD.TOWERS[type].upgrades.find((u) => u.key === k).costs.length - 1 : 0); });
+    if (L(a).stage !== 1 || L(a).attack) ok = false; // one level short
+    buy(a, F.attack[F.attack.length - 1], 1);
+    if (L(a).stage !== 2 || !L(a).attack || L(a).support) ok = false;
+    F.support.forEach((k) => buy(s, k));
+    if (L(s).stage !== 2 || L(s).attack || !L(s).support) ok = false;
+    F.support.forEach((k) => buy(a, k));
+    if (L(a).stage !== 3 || !L(a).attack || !L(a).support) ok = false;
+    const ev = evolved().map((e) => e.stage + (e.set || '')).join(' ');
+    if (ev !== '2attack 2support 3support') ok = false;
+  });
+  check('cells with two jobs (macrophage, eosinophil): the attack details only when every attack upgrade is at its maximum, the support details likewise, and the final look with both', ok);
+
+  const m = fresh('macrophage'), before = JSON.stringify(m.s);
+  const plain = fresh('macrophage');
+  check('a look is only a look: it changes nothing about what the cell does', (function () {
+    CTD.TOWERS.macrophage.upgrades.forEach((u, i) => { for (let k = 0; k < u.costs.length; k++) Game.upgrade(g, m, i); });
+    const full = JSON.stringify(m.s);
+    const saved = CTD.TOWERS.macrophage.forms;
+    CTD.TOWERS.macrophage.forms = null;
+    CTD.Towers.recalc(m);
+    const same = JSON.stringify(m.s) === full && L(m).stage === 1;
+    CTD.TOWERS.macrophage.forms = saved;
+    return same && full !== before && m.r === plain.r;
+  })());
 })();
 
 console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nAll checks passed');

@@ -24,11 +24,17 @@
       gen: 0, divT: 0, // E. coli: divisions so far, and seconds until the next
       stab: null, stabT: 1, // plague: the immune cell on its needle; seconds to its next try
       cloudT: def.cloud ? def.cloud.first : 0, // plague: seconds until its next cloud
-      marked: false, claim: null // parasite: marked by a mast cell; the eosinophil building a rocket for it
+      marked: false, claim: null, // parasite: marked by a mast cell; the eosinophil that is going to strike it
+      homing: 0, // how far along the vessel it will slip into a wall cell (0: it will not)
+      wallCell: null, // an infected wall cell: the wall cell it is (see sim/wall.js)
+      cut: null, // still inside a cut: its route through it (see sim/injury.js)
+      fromCut: false // it came in through a cut
     };
     if (def.divide) e.divT = def.divide.every * (0.6 + 0.8 * g.rng());
     CTD.Path.posAt(g.path, e.d, e);
     g.enemies.push(e);
+    CTD.Wall.roll(g, e);
+    if (def.settle) g.events.push({ type: 'toxo', x: e.x, y: e.y });
     if (!g.seen[type]) g.seen[type] = true;
     return e;
   };
@@ -42,7 +48,7 @@
 
   // src = { kind: 'innate' | 'antibody' | 'cyto' | 'serum' | 'abx', tower, parasite }
   //   parasite: true for the attacks made for parasites (mast cells, their neutrophil
-  //   squads, eosinophil granules and rockets), which get through a worm's hide.
+  //   squads, eosinophil granules and flurries), which get through a worm's hide.
   Enemies.damage = function (g, e, amount, src) {
     if (e.dead) return;
     if (src.tower && src.tower.sup) amount *= src.tower.sup.damage; // inside a plague cloud
@@ -68,6 +74,7 @@
     e.dead = true;
     var isCell = e.kind === 'cell';
     var clean = !isCell || src.kind === 'cyto';
+    e.cleanDeath = clean;
     var reward = e.child ? (isCell ? e.def.reward * 0.5 : 1) : e.def.reward;
     if (isCell && clean) reward += e.child ? e.def.cleanBonus * 0.5 : e.def.cleanBonus;
     reward = Math.round(reward);
@@ -91,16 +98,17 @@
       g.stats.cleanKills++;
       g.events.push({ type: 'clean', x: e.x, y: e.y, r: e.radius, reward: reward, antigen: e.antigen });
     } else {
-      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind !== 'virus', huge: e.kind === 'parasite' });
+      if (e.def.settle) g.stats.toxoCaught = (g.stats.toxoCaught || 0) + 1;
+      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind !== 'virus', huge: e.kind === 'parasite', toxo: !!e.def.settle });
     }
   };
 
   // An infected cell breaks open and releases what it was building.
   Enemies.burst = function (g, e) {
-    var b = e.def.burst;
+    var b = e.def.burst, count = e.wallCell ? e.load : b.count; // a wall cell: whatever is inside by now
     var spread = b.type.indexOf('cell_') === 0 ? 34 : 11;
-    for (var i = 0; i < b.count; i++) {
-      var d = e.d + (i - (b.count - 1) / 2) * spread;
+    for (var i = 0; i < count; i++) {
+      var d = e.d + (i - (count - 1) / 2) * spread;
       Enemies.spawn(g, b.type, CTD.clamp(d, 0, g.path.length - 1), { hpMul: e.hpMul, child: true });
     }
   };
@@ -116,7 +124,10 @@
       if (e.slowT > 0) { e.slowT -= dt; speed *= e.slowMul; }
       if (e.stab) speed = 0; // anchored to the cell on its needle
       e.wobble += dt * 3;
-      if (e.tunnel) {
+      if (e.wallCell) continue; // an infected wall cell stays in the wall
+      if (e.cut) {
+        CTD.Injury.advance(g, e, speed * dt);
+      } else if (e.tunnel) {
         CTD.Tunnels.advance(g, e, speed * dt);
       } else {
         var was = e.d, ox = e.x, oy = e.y;
@@ -124,6 +135,10 @@
         if (e.d >= g.path.length) {
           Enemies.leak(g, e);
           continue;
+        }
+        if (e.homing && e.d >= e.homing) {
+          CTD.Wall.arrive(g, e);
+          if (e.dead) continue;
         }
         if (e.kind !== 'cell') CTD.Tunnels.cross(g, e, was); // infected cells are too big for a tunnel
         if (!e.tunnel) {
@@ -145,8 +160,11 @@
           twin.divT = div.every * (0.85 + 0.3 * g.rng());
           twin.slowT = e.slowT;
           twin.slowMul = e.slowMul;
+          twin.fromCut = e.fromCut;
           twin.ang = e.ang;
-          if (e.tunnel) {
+          if (e.cut) {
+            CTD.Injury.follow(e, twin);
+          } else if (e.tunnel) {
             twin.tunnel = e.tunnel;
             twin.ts = Math.max(0, e.ts - e.radius);
             twin.d = e.d;
@@ -235,6 +253,10 @@
   // Reached the vital organs: fever and inflammation burn it off, at a cost.
   Enemies.leak = function (g, e) {
     e.dead = true;
+    if (!e.def.leak) { // Toxoplasma: it wanders off and no harm is done
+      g.events.push({ type: 'toxoGone' });
+      return;
+    }
     g.health -= e.def.leak;
     g.stats.leaks++;
     g.stats.healthLost += e.def.leak;

@@ -174,7 +174,11 @@
           t.learn[a] = (t.learn[a] || 0) + (dt * t.learnRate[a]) / R.learnTime;
           if (t.learn[a] >= 1 && !t.learned[a]) {
             t.learned[a] = true;
-            g.events.push({ type: 'learned', x: t.x, y: t.y, antigen: a, tower: t.type });
+            // (helpers: the helper T-cells that taught it; r: how big the trained cell is)
+            g.events.push({
+              type: 'learned', x: t.x, y: t.y, r: t.r, antigen: a, tower: t.type,
+              helpers: t.helpers.filter(function (h) { return h.active[a]; })
+            });
           }
         }
         t.learnRate = null;

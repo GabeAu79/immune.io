@@ -32,8 +32,8 @@
       desc: '<b>Single use.</b> Waits like a neutrophil, charges the biggest group it recognises, and bursts, emptying its granules on everything nearby. It always <b>calls in three neutrophils</b>, which throw their nets on the same spot a moment later. Against a <b>parasite</b> the burst does five times the damage and <b>marks</b> it for eosinophils.'
     },
     eosinophil: {
-      name: 'Eosinophil', short: 'Granules, repairs, rockets',
-      desc: 'A support cell. It keeps <b>tossing granules</b> onto the vessel, between waves too. They stay there until a virus, bacterium or parasite runs over them. It <b>repairs Strep tunnels</b> in range, and can be upgraded to <b>heal</b> nearby cells. When a parasite <b>marked by a mast cell</b> comes into range, it drops everything, makes <b>anti-parasite granules</b> and launches them as a rocket.'
+      name: 'Eosinophil', short: 'Granules, repairs, flurry',
+      desc: 'A support cell. It keeps <b>tossing granules</b> onto the vessel, between waves too. They stay there until a virus, bacterium or parasite runs over them. It <b>repairs Strep tunnels</b> in range, and can be upgraded to <b>heal</b> nearby cells. When a parasite <b>marked by a mast cell</b> comes into range, it drops everything, makes <b>anti-parasite granules</b>, then <b>flash-steps</b> to the parasite and slashes it from end to end.'
     },
     helperT: {
       name: 'Helper T-Cell', short: 'Activates B and killer T',
@@ -61,7 +61,7 @@
     eosinophil: {
       heal: { name: 'Tissue Repair', desc: 'Heals immune cells in range, even while they are under attack. A little at first, more with each level, but never as fast as the plague\'s needle drains.' },
       granules: { name: 'Granule Factory', desc: 'Tosses granules faster and keeps more of them on the vessel.' },
-      rocket: { name: 'Rapid Response', desc: 'Makes its anti-parasite granules faster when a marked parasite shows up.' },
+      flurry: { name: 'Rapid Response', desc: 'Makes its anti-parasite granules faster when a marked parasite shows up, and fits more slashes into the flurry. The flurry does the same damage; it just starts sooner.' },
       plasma: { name: 'Plasma Cell Support', desc: 'B cells in range that have become plasma cells fire antibodies faster.' }
     },
     nk: {
@@ -115,6 +115,10 @@
       name: 'Antibiotics',
       desc: 'During a wave. Medicine rains down for 4 seconds and damages <b>every bacterium</b>. It does <b>nothing to viruses</b> or infected cells. Each species it reaches becomes more <b>resistant</b>, so the next dose does less to it. Resistance fades slowly, wave by wave.'
     },
+    platelet: {
+      name: 'Platelets',
+      desc: 'Only while a cut is open. Click a stretch of the cut to <b>plug it</b> and shut its way into the vessel. A plug is washed away after 25 seconds. <b>Plug every stretch at the same time</b> and the clot holds: the cut is sealed.'
+    },
     // why there is no vaccine button for these antigens
     noVaccineLabel: 'No vaccine:',
     noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far', worm: 'none exists for people yet' },
@@ -123,6 +127,7 @@
 
   // ------------------------------------------------------------ status lines
   T.status = {
+    inflamed: 'Inflamed tissue: working {n}% faster',
     helperNoPresenter: 'Naive: no dendritic cell (or macrophage) close enough to show it an antigen.',
     helperWaiting: 'Naive: a presenter is in range but has not collected enough antigen yet.',
     helperPriming: 'Being primed by an antigen-presenting cell...',
@@ -139,7 +144,8 @@
     suppressed: 'In a plague cloud: slower, weaker, and slow to pass on antigen.',
     hurt: 'Being damaged by Staph toxins.',
     healing: 'Being healed by an eosinophil.',
-    eosRocket: 'Making anti-parasite granules.',
+    eosArm: 'Making anti-parasite granules.',
+    eosFlurry: 'Flash step!',
     eosGranules: 'Granules on the vessel: ',
     eosNoHeal: 'Not healing yet: needs Tissue Repair.',
     plasmaBoost: 'Kept busy by an eosinophil: firing faster.'
@@ -179,6 +185,39 @@
     resistance: 'Antibiotic resistance',
     tunnel: 'Strep is tunnelling through the tissue!',
     tunnelStart: 'Tunnelling!',
+    tunnelBreach: 'Attacking the wall!',
+    tunnelWall: 'Strep is breaking through the vessel wall. Kill it before the wall cell dies!',
+    wallSaved: 'The wall held',
+    cut: 'INJURY! A cut is tearing open.',
+    cutTwo: 'DOUBLE INJURY! Two cuts are tearing open.',
+    cutOpen: 'Pathogens are pouring in through the cut. Plug every stretch with platelets!',
+    cutOpenTwo: 'Pathogens are pouring in through both cuts. Seal them one at a time!',
+    cutSealed: 'The cut is sealed!',
+    cutSealedOne: 'One cut sealed. Now the other!',
+    cutSealedFloat: 'Sealed!',
+    plug: 'Plugged',
+    plugFall: 'Plug washed away',
+    plugMiss: 'Click a stretch of the cut',
+    plugDone: 'Already plugged',
+    plugLeft: 'Plugged: {n} s left',
+    shove: 'Pushed aside',
+    inflame: 'Inflammation: cells near the cut work {n}% faster',
+    cutLeft: '(open: {n} of {m} plugged)',
+    cutClosing: '(cut sealed: {n} left)',
+    plateletNoCut: 'no cut',
+    plateletTip: 'Platelets',
+    injuryPreview: 'An injury. They come through a cut, not the entry, for as long as it stays open.',
+    injuryPreviewTwo: 'A double injury. They come through two cuts, not the entry, until both are sealed.',
+    tunnelThrough: 'Through the gap!',
+    wallInfect: 'Infected!',
+    wallFirst: 'A virus got into a vessel wall cell. Kill it cleanly before it bursts!',
+    wallLyse: 'BURST!',
+    wallLyseBanner: 'An infected wall cell burst: {n} viruses loose, and a gap in the wall.',
+    wallRegrow: 'Wall repaired',
+    toxo: 'Mrrow? A Toxoplasma! Catch it for bonus ATP.',
+    toxoCaught: 'Toxoplasma caught!',
+    toxoSettle: 'The Toxoplasma slipped into a wall cell and went to sleep.',
+    toxoPurr: 'purr...',
     tunnelOpen: 'Broke through!',
     tunnelCollapse: 'Tunnel collapsed',
     tunnelHealed: 'Tissue healed',
@@ -190,8 +229,8 @@
     health: 'Health',
     squadCall: 'Calling neutrophils!',
     marked: 'MARKED!',
-    rocketArm: 'Making anti-parasite granules!',
-    rocketHit: 'KABOOM!',
+    strikeArm: 'Making anti-parasite granules!',
+    strikeHit: 'SLASH!',
     wormDead: 'The worm is destroyed!'
   };
 
@@ -251,6 +290,13 @@
         body: 'A <b>vaccine</b> shows your adaptive cells an antigen <i>before</i> the virus arrives, so they are ready from the first second. Buy it between waves in the Clinic. You still need the T and B cells in place.'
       }
     ],
+    9: [
+      {
+        title: 'Vessel wall cells',
+        art: ['enemy', 'wall_common'],
+        body: 'The vessel is lined with <b>wall cells</b>. From now on a virus may now and then slip into one. It stays where it is and <b>makes more viruses every wave</b>. Treat it like any infected cell: an <b>NK cell</b> or a trained <b>killer T-cell</b> in range kills it cleanly. Leave it for three waves and it <b>bursts</b>: a crowd of viruses, and a gap in the wall until the next cell divides to fill it.'
+      }
+    ],
     10: [
       {
         title: 'Syncytium',
@@ -305,7 +351,7 @@
       {
         title: 'Strep',
         art: ['enemy', 'strep'],
-        body: 'Chains of <b>Streptococcus</b> make enzymes that dissolve the tissue between cells. At a bend in the vessel a Strep may <b>dig a tunnel</b> to a later part of it. Digging is slow, and other invaders can follow. Kill the digger and the tunnel collapses. A finished tunnel <b>heals from the middle</b>, pushing out whatever is inside.'
+        body: 'Chains of <b>Streptococcus</b> make enzymes that dissolve the tissue between cells. At a bend in the vessel a Strep may <b>dig a tunnel</b> to a later part of it. First it has to <b>kill the wall cell</b> in its way: kill the Strep in those few seconds and the wall holds. Digging is slow, and other invaders can follow. Kill the digger and the tunnel collapses. A finished tunnel <b>heals from the middle</b>, pushing out whatever is inside.'
       }
     ],
     19: [
@@ -341,10 +387,27 @@
       {
         title: 'Eosinophil',
         art: ['tower', 'eosinophil'],
-        body: 'It <b>tosses granules</b> onto the vessel that stay until an invader runs over them, <b>repairs Strep tunnels</b>, and can be upgraded to <b>heal</b> your cells. When a <b>marked</b> parasite comes into range it makes <b>anti-parasite granules</b> and launches them as a rocket. Mast cell first, then eosinophil: that is how you kill a worm.'
+        body: 'It <b>tosses granules</b> onto the vessel that stay until an invader runs over them, <b>repairs Strep tunnels</b>, and can be upgraded to <b>heal</b> your cells. When a <b>marked</b> parasite comes into range it makes <b>anti-parasite granules</b>, <b>flash-steps</b> onto the parasite and slashes it along its whole length. Mast cell first, then eosinophil: that is how you kill a worm.'
       }
     ],
-    22: [
+    23: [
+      {
+        title: 'Injury!',
+        art: ['cut'],
+        body: 'Skin is the body\'s first barrier, and this wave it is <b>cut open</b>. Nothing comes in at the entry. Bacteria that live on the skin, and a few viruses, <b>pour in through the cut</b> and reach the vessel at several places at once. Cells standing where the cut opens are pushed aside. The flood <b>keeps growing</b> until the cut is sealed.'
+      },
+      {
+        title: 'Platelets',
+        art: ['platelet'],
+        body: 'Platelets stick to torn tissue, and to each other, to form a plug. While a cut is open they are in the <b>Clinic</b>. Click a stretch of the cut to <b>plug it</b> for 70 ATP: that shuts its way into the vessel. A plug is <b>washed away after 25 seconds</b>, unless <b>every stretch is plugged at the same time</b>. Then the clot holds, the cut is sealed, and the wave can end.'
+      },
+      {
+        title: 'Inflammation',
+        art: ['fever'],
+        body: 'Damaged tissue raises the alarm. More blood and more immune cells arrive, and the area turns red, hot and swollen. In the game, immune cells <b>near the cut work faster</b> for as long as it is inflamed. There is no other bonus: your ATP comes from killing what pours in. If you cannot afford to plug the whole cut yet, hold the line until you can. Do not wait longer than that: the longer a wound stays open, the more gets in and the tougher it is.'
+      }
+    ],
+    24: [
       {
         title: 'Final wave',
         art: ['enemy', 'plague'],
@@ -388,9 +451,15 @@
     },
     {
       group: 'Defenders', title: 'Eosinophil', art: ['tower', 'eosinophil'],
-      game: 'A support cell. It keeps tossing granules onto the vessel in its range, between waves too. They stay there until a virus, bacterium or parasite runs over one (infected cells roll over them unharmed). Strep tunnels in its range are slower to dig and faster to close. Upgrades let it heal nearby immune cells and speed up plasma cells. When a parasite marked by a mast cell comes into range, it stops everything else, makes anti-parasite granules and launches them as a rocket: heavy damage, and the mark is used up.',
+      game: 'A support cell. It keeps tossing granules onto the vessel in its range, between waves too. They stay there until a virus, bacterium or parasite runs over one (infected cells roll over them unharmed). Strep tunnels in its range are slower to dig and faster to close, and gaps in the vessel wall are filled sooner. Upgrades let it heal nearby immune cells and speed up plasma cells. When a parasite marked by a mast cell comes into range, it stops everything else and makes anti-parasite granules. Then it flash-steps to the parasite, blinks from place to place along it, and is back at its post before the cuts open: heavy damage to that one parasite and nothing else, and the mark is used up.',
       real: 'Eosinophils are white blood cells named for the way their granules soak up the red dye eosin. Their nucleus usually has two lobes. The granules hold proteins that are toxic to parasitic worms. A worm is far too big to swallow, so eosinophils crowd onto its surface, guided by the antibodies stuck to it, and empty their granules against its skin. They also release growth factors that help damaged tissue repair itself, and in bone marrow they help keep antibody-making plasma cells alive.',
-      versus: 'There are no rockets: an eosinophil has to touch the worm. Granules are released on contact, not left lying around like mines, and they damage your own tissue too, which is why eosinophils cause much of the harm in asthma. Their part in tissue repair is real but modest, and they do not heal other immune cells. The plasma-cell support comes mostly from studies in mice and is still debated. Eosinophils and mast cells also matter far less against viruses and bacteria than the game suggests.'
+      versus: 'The flash step gets one thing right: an eosinophil has to touch the worm, and it attacks the surface, all along the body. The rest is for show. Nothing is cut. A real eosinophil crawls there, sticks to the antibodies coating the worm, and empties its granules against the skin. It takes crowds of them hours to days, and they do not go back to their post afterwards. Granules are released on contact, not left lying around like mines, and they damage your own tissue too, which is why eosinophils cause much of the harm in asthma. Their part in tissue repair is real but modest, and they do not heal other immune cells. The plasma-cell support comes mostly from studies in mice and is still debated. Eosinophils and mast cells also matter far less against viruses and bacteria than the game suggests.'
+    },
+    {
+      group: 'Defenders', title: 'Platelets', art: ['platelet'],
+      game: 'Only during an injury. Each dose plugs one stretch of the cut and shuts its way into the vessel. A plug is washed away after 25 seconds, unless every stretch of the cut is plugged at the same time: then the cut is sealed for good.',
+      real: 'Platelets are not whole cells. They are small fragments with no nucleus that break off giant bone marrow cells called megakaryocytes. About a trillion of them circulate in your blood, each for about a week. Where a vessel is torn they stick to the exposed collagen, change shape, and release signals that call in more platelets, which call in more still: a positive feedback loop. The clotting cascade then turns the blood protein fibrinogen into threads of fibrin, a mesh that holds the plug together as a clot.',
+      versus: 'You cannot buy platelets: they are always in the blood and reach a wound by themselves within seconds. A real plug is not washed away after 25 seconds; a clot stays for days while the tissue underneath repairs itself. Platelets are not usually counted as immune cells, though they do release chemicals that attract immune cells, and a clot can trap bacteria.'
     },
     {
       group: 'Defenders', title: 'Helper T-Cell', art: ['tower', 'helperT'],
@@ -441,6 +510,18 @@
       versus: 'Macrophages do clear away dying infected cells in real life without setting viruses free. Infected cells also mostly stay where they are rather than travelling down a vessel.'
     },
     {
+      group: 'Invaders', title: 'Infected wall cell', art: ['enemy', 'wall_common'],
+      game: 'The vessel is lined with wall cells. From wave 9, every free virus has a small chance (2%, rising slowly to 6%) of slipping into one further along. HIV never does. The infected wall cell stays where it is and holds more viruses each wave: 2, then 5, then 9. It is treated exactly like any other infected cell: NK cells and trained killer T-cells kill it cleanly, and anything else that kills it sets free the viruses inside. Left alone, it bursts in the third wave after it was infected and releases 14. A dead wall cell leaves a gap until the cell next to it divides to fill it: a few seconds after a clean kill, about 40 after a burst, sooner with an eosinophil in reach. While a burst gap is open, a Strep can go straight through it.',
+      real: 'Blood vessels are lined with a single layer of flat cells called <b>endothelial cells</b>, which sit on a thin sheet of protein called the basement membrane. Some viruses do infect them: dengue, Ebola, hantaviruses and cytomegalovirus are examples. Damage to this lining makes vessels leaky, which is why some of these infections cause bleeding. When lining cells die, their neighbours spread out and divide to close the gap. Bacteria such as Group A strep get out of the blood and into tissue more easily where the lining is damaged.',
+      versus: 'A real infected cell does not hold a set number of viruses or burst on a schedule. Many viruses bud out steadily for days, and some never break the cell open at all. HIV is left out because it can only enter cells that carry the CD4 protein, which wall cells do not. A real gap is covered within hours as neighbours stretch over it, and replaced by cell division over days. The basement membrane is not drawn: in reality bacteria have to get through that as well.'
+    },
+    {
+      group: 'Invaders', title: 'Toxoplasma', art: ['enemy', 'toxo'], secret: 'toxo',
+      game: 'A rare visitor. It runs fast, slips into a vessel wall cell somewhere in the second half of the vessel, and goes to sleep there. Nobody is sure what it is doing in there. While it is running, macrophages, neutrophil nets, eosinophil granules and antibody serum can hurt it. Catch it before it gets into a cell and you earn 1000 ATP. No more turn up once three are asleep.',
+      real: 'Toxoplasma gondii is a single-celled parasite: a protist, not a worm, a bacterium or a virus. It can only finish its life cycle in the gut of a cat, but it can infect almost any warm-blooded animal, and about a third of all people carry it. People catch it from undercooked meat, or from soil and litter trays with cat droppings in them. In its fast form it is crescent-shaped (the name comes from the Greek for "bow") and it pushes its way into cells. Once the immune system fights back, it changes into a slow form that sits in cysts, mostly in muscle and brain, for life. Killer T-cells, NK cells and a signal called interferon-gamma keep it there.',
+      versus: 'It does not look like a cat. In a healthy person the sleeping cysts usually cause no symptoms anyone notices, though what they do over a lifetime is still being studied. It can do real damage: it can seriously harm an unborn baby if the mother is first infected while pregnant, and it can wake up and infect the brain of someone whose immune system is weak, as in untreated AIDS. The cysts sit in brain and muscle cells, not vessel walls, and the immune system cannot clear them. Infected mice really do lose their fear of cats. Claims that it changes human behaviour are much weaker.'
+    },
+    {
       group: 'Invaders', title: 'Syncytium', art: ['enemy', 'syn_common'],
       game: 'A giant boss. Releases viruses quickly. Splits into three infected cells unless killed cleanly. Killer T-cells need several hits.',
       real: 'Some viruses, including measles, RSV and HIV, put fusion proteins on the surface of the infected cell. It merges with its neighbours into one huge cell with many nuclei, letting the virus spread without ever going outside.',
@@ -460,7 +541,7 @@
     },
     {
       group: 'Invaders', title: 'Strep', art: ['enemy', 'strep'],
-      game: 'At two weak spots in the vessel wall, a Strep may leave the vessel and dig a shortcut through the tissue. Digging is slow. Other viruses and bacteria that reach the mouth of the tunnel may follow. If no Strep is left at the front, the tunnel collapses. A finished tunnel stays open for a few seconds, then heals from the middle and pushes out whatever is inside.',
+      game: 'At two weak spots in the vessel wall, a Strep may turn on the wall cell there. It takes about three seconds to kill it; if the Strep dies first, the cell recovers and nothing more happens. Once the cell is dead the Strep digs a shortcut through the tissue to a wall cell further along the vessel, and breaks out through that one. Digging is slow. Other viruses and bacteria that reach the mouth of the tunnel may follow. If no Strep is left at the front, the tunnel collapses. A finished tunnel stays open for a few seconds, then heals from the middle and pushes out whatever is inside, and the two wall cells are replaced. Where an infected wall cell has burst, the wall is already broken: a Strep that reaches that gap goes straight through with nothing to kill and no digging, if there is a shortcut to be had from there.',
       real: 'Streptococcus pyogenes (Group A strep) grows in chains. It causes strep throat and scarlet fever, and rarely a fast-spreading infection of deep tissue ("flesh-eating disease"). It spreads using enzymes: hyaluronidase dissolves the glue between cells, streptokinase dissolves blood clots, and DNases cut through the nets that neutrophils throw.',
       versus: 'Strep does not dig neat tunnels. It spreads along the layers of tissue it dissolves, and the damage takes weeks to heal, not seconds. One true oddity is in the game: after 80 years of use, Group A strep has still not become resistant to penicillin, so its resistance rises the slowest.'
     },
@@ -478,7 +559,7 @@
     },
     {
       group: 'Invaders', title: 'Parasitic worm', art: ['enemy', 'worm'],
-      game: 'Huge, slow and extremely tough. It is too big to swallow, so a macrophage can only take bites out of it. Neutrophils will not charge it on their own, and every ordinary attack, the macrophage\'s bite included, does a tenth of its normal damage. The exceptions are the attacks made for parasites: a mast cell\'s burst and the neutrophils it calls, and an eosinophil\'s granules and rockets. A mast cell marks it; an eosinophil in range then fires a rocket and uses up the mark. A worm tagged with antibodies takes double damage from all of these. Antibiotics do nothing, and there is no vaccine.',
+      game: 'Huge, slow and extremely tough. It is too big to swallow, so a macrophage can only take bites out of it. Neutrophils will not charge it on their own, and every ordinary attack, the macrophage\'s bite included, does a tenth of its normal damage. The exceptions are the attacks made for parasites: a mast cell\'s burst and the neutrophils it calls, and an eosinophil\'s granules and flash-step flurry. A mast cell marks it; an eosinophil in range then flash-steps onto it, slashes it from end to end and uses up the mark. A worm tagged with antibodies takes double damage from all of these. Antibiotics do nothing, and there is no vaccine.',
       real: 'Parasitic worms (helminths) include roundworms, hookworms, tapeworms and flukes. They are animals, built from millions of cells, and range from a millimetre to several metres long. About a billion and a half people carry at least one kind. Blood flukes (Schistosoma) really do live inside blood vessels. Because no cell can swallow a worm, the body uses a different plan: IgE antibodies coat it, mast cells empty their granules to raise the alarm, and eosinophils attack its surface. Worm infections are treated with their own drugs (anthelmintics), not antibiotics.',
       versus: 'Even a small worm is thousands of times longer than an immune cell: at this game\'s scale it would not fit on the screen. The immune system rarely kills a worm outright; many survive for years by calming the immune response around them. Most also live in the gut or other tissues, not the bloodstream.'
     },
@@ -513,8 +594,14 @@
       versus: 'Real vaccine protection usually lasts years, with boosters for some diseases. In the game it wears off after 5 waves unless your cells also meet the real virus.'
     },
     {
+      group: 'Big ideas', title: 'Barriers and wounds', art: ['cut'],
+      game: 'In an injury wave a cut opens in the tissue and pathogens get into the vessel at several places at once. Immune cells standing where it opens are pushed aside. The flood starts with a rush and eases off for a while. After that it keeps doubling, and what comes through gets tougher, for as long as the cut stays open. It ends only when every stretch of the cut is plugged with platelets at the same time. The tissue around the cut is inflamed: immune cells near it do everything faster, until the wave is over. In the endless waves an injury can happen again at any time, and now and then it is a double injury: two smaller cuts at once, each sealed on its own.',
+      real: 'Skin and mucous membranes are the first line of innate defence: a physical barrier, with acid, oils, enzymes and harmless resident bacteria on top. A cut gets past all of it. Staph aureus lives on the skin or in the nose of about one person in three, and Strep pyogenes is another common cause of wound infections. E. coli lives in the gut but also survives in soil and dirty water, so it gets into wounds with the dirt. Damaged cells spill their contents, and some of what spills, including ATP itself, is a danger signal. Mast cells release histamine, nearby vessels widen and leak, and the area becomes red, hot, swollen and painful: inflammation. Neutrophils are the first immune cells to arrive.',
+      versus: 'In the game, inflammation makes each cell near the cut work faster. Really it works by numbers: vessels widen and leak, so far more immune cells and proteins reach the spot, and chemical signals switch on the ones that are there. It also hurts, and it damages healthy tissue if it goes on too long. There is no crowd of bacteria waiting outside either: a wound is infected by the few that were on the skin or on whatever made the cut, and they multiply once inside. A real cut takes days to weeks to heal, not one wave.'
+    },
+    {
       group: 'Big ideas', title: 'Fever and inflammation', art: ['fever'],
-      game: 'Invaders that reach the end are burned off, and you lose Body Health.',
+      game: 'Invaders that reach the end are burned off, and you lose Body Health. During an injury, immune cells in the inflamed tissue around the cut work faster.',
       real: 'Immune cells release cytokines that raise body temperature and bring more blood and cells to the area. This slows viruses and speeds up immune cells. Too much of it damages the body\'s own tissue; a runaway response is called a cytokine storm.',
       versus: 'Fever and inflammation are part of the innate response from the start of an infection, not a last resort at the end of the line.'
     },

@@ -51,7 +51,7 @@
       '<div class="cast">' + cast + '</div>' +
       '<p class="tagline">' + T.tagline + '</p>' +
       '<div class="mode">' +
-      '<div><button class="btn" data-act="class">Class Mode</button><small>' + CTD.RULES.classWaves + ' waves, about 35 minutes: viruses, then bacteria, then a parasite. Introduces one idea at a time. Start here.</small></div>' +
+      '<div><button class="btn" data-act="class">Class Mode</button><small>' + CTD.RULES.classWaves + ' waves, about 40 minutes: viruses, then bacteria, a parasite and an injury. Introduces one idea at a time. Start here.</small></div>' +
       '<div><button class="btn" data-act="freeplay">Freeplay</button><small>Endless random waves with every cell unlocked. For when you have finished Class Mode.</small></div>' +
       '</div>' +
       '<div class="btn-row">' +
@@ -140,9 +140,16 @@
     var current = 0;
     if (title) entries.forEach(function (e, i) { if (e.title === title) current = i; });
 
+    // a secret entry is only listed once that invader has been met (on this device)
+    function listed(e) {
+      if (!e.secret) return true;
+      var App = CTD.App;
+      if (App && ((App.g && App.g.seen[e.secret]) || App.ui.dev)) return true;
+      try { return !!localStorage.getItem('ctd.seen.' + e.secret); } catch (err) { return false; }
+    }
     var list = T.encyclopediaGroups.map(function (grp) {
       return '<h4>' + grp + '</h4>' + entries.map(function (e, i) {
-        return e.group === grp ? '<button data-i="' + i + '">' + e.title + '</button>' : '';
+        return e.group === grp && listed(e) ? '<button data-i="' + i + '">' + e.title + '</button>' : '';
       }).join('');
     }).join('');
 
@@ -210,8 +217,11 @@
       row('Helper T-cells lost to HIV', s.helpersLost) +
       (g.wave >= CTD.RULES.bacteriaWave || s.abxDoses || s.cellsLost ?
         row('Cells lost to bacteria', s.cellsLost) + row('Antibiotic doses used', s.abxDoses) : '') +
-      (g.wave >= CTD.RULES.parasiteWave || s.rockets || s.mastBursts ?
-        row('Mast cells used / rockets landed', (s.mastBursts || 0) + ' / ' + (s.rockets || 0)) : '') +
+      (g.wave >= CTD.RULES.parasiteWave || s.strikes || s.mastBursts ?
+        row('Mast cells used / eosinophil flurries', (s.mastBursts || 0) + ' / ' + (s.strikes || 0)) : '') +
+      (s.cuts ? row('Cuts sealed / platelet plugs used', (s.cutsSealed || 0) + ' of ' + s.cuts + ' / ' + (s.platelets || 0)) : '') +
+      (s.wallInfected ? row('Wall cells infected / burst by themselves', s.wallInfected + ' / ' + (s.wallLysed || 0)) : '') +
+      (s.toxoCaught || s.toxoCysts ? row('Toxoplasma caught / asleep in the wall', (s.toxoCaught || 0) + ' / ' + (s.toxoCysts || 0)) : '') +
       row('Antigens learned', dots(CTD.ANTIGEN_ORDER.filter(function (a) { return s.learned[a]; }))) +
       row('Got through', leakText) +
       '</table></div><div><table>' + '<tr><td colspan="2"><b>Stopped by</b></td></tr>' + kills + '</table></div></div>' +

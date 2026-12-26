@@ -69,6 +69,22 @@
       clinicBtns[item] = b;
     });
 
+    // Platelets: only while a cut is open, when they take the place of the vaccine
+    // button (vaccines are for between waves).
+    var pb = document.createElement('button');
+    pb.className = 'shop-btn clinic-btn platelet hidden';
+    pb.innerHTML = '<canvas></canvas><span class="name">' + T.items.platelet.name + '</span><span class="cost"></span>';
+    CTD.Draw.icon(pb.querySelector('canvas'), ['platelet'], 26);
+    pb.addEventListener('click', function () {
+      CTD.Sound.unlock();
+      if (!CTD.Injury.anyOpen(App.g)) { CTD.Sound.play('nope'); return; }
+      App.setPlacing(App.ui.placing === 'platelet' ? null : 'platelet');
+    });
+    pb.addEventListener('pointerenter', function () { if (!App.ui.placing && info.mode !== 'vaccine') setInfo('item', 'platelet'); });
+    pb.addEventListener('pointerleave', function () { if (info.mode === 'item' && !App.ui.placing) setInfo('wave'); });
+    $('clinic').insertBefore(pb, clinicBtns.vaccine);
+    clinicBtns.platelet = pb;
+
     $('btn-start').addEventListener('click', function () { CTD.Sound.unlock(); App.startWave(); });
     $('btn-speed').addEventListener('click', function () {
       App.ui.speed = App.ui.speed === 1 ? 2 : App.ui.speed === 2 ? 3 : 1;
@@ -146,6 +162,16 @@
     }
     cycle('Spawn x', DEV_COUNTS, 'count');
     cycle('Enemy HP x', DEV_HP, 'hp');
+    var hurt = document.createElement('button');
+    hurt.textContent = 'Injury';
+    hurt.title = 'Open a cut now';
+    hurt.addEventListener('click', function () { CTD.Sound.unlock(); CTD.Game.devInjury(App.g); });
+    tools.appendChild(hurt);
+    var hurt2 = document.createElement('button');
+    hurt2.textContent = 'Injury x2';
+    hurt2.title = 'Open two cuts now (a double injury)';
+    hurt2.addEventListener('click', function () { CTD.Sound.unlock(); CTD.Game.devInjury(App.g, 2); });
+    tools.appendChild(hurt2);
     var skip = document.createElement('button');
     skip.textContent = 'Skip wave';
     skip.title = 'End the wave in progress, or jump past the next one';
@@ -178,8 +204,8 @@
   function previewHtml(spec) {
     var sum = CTD.Waves.summary(spec);
     return '<div class="preview">' + Object.keys(sum).map(function (type) {
-      return '<span title="' + CTD.ENEMIES[type].name + '"><canvas data-type="' + type + '"></canvas>x' + sum[type] + '</span>';
-    }).join('') + '</div>';
+      return '<span title="' + CTD.ENEMIES[type].name + '"><canvas data-type="' + type + '"></canvas>' + (spec.injury ? '?' : 'x' + sum[type]) + '</span>';
+    }).join('') + '</div>' + (spec.injury ? '<div class="hint"><b>' + (spec.injury === 2 ? T.ui.injuryPreviewTwo : T.ui.injuryPreview) + '</b></div>' : '');
   }
 
   // Antibiotic resistance of each species that has any.
@@ -233,7 +259,7 @@
       sig = 'wave' + g.wave + g.inWave + ui.touch + resistSig(g);
       if (sig !== info.sig) {
         html = '<div class="title">' + (g.inWave ? 'Wave ' + g.wave + ' <span id="left"></span>' : T.ui.nextWave + ': ' + (g.wave + 1)) + '</div>' +
-          previewHtml(spec) + resistHtml(g) + '<div class="hint">' + (ui.touch ? T.ui.hintIdleTouch : T.ui.hintIdle) + '</div>';
+          previewHtml(spec) + resistHtml(g) + (spec.injury ? '' : '<div class="hint">' + (ui.touch ? T.ui.hintIdleTouch : T.ui.hintIdle) + '</div>');
       }
     }
     if (html !== undefined) {
@@ -245,7 +271,18 @@
     }
     if (info.mode === 'wave' && g.inWave) {
       var left = $('left');
-      if (left) left.textContent = '(' + (g.queue.length + g.enemies.length) + ' left)';
+      // every stretch of every cut that is not yet healed
+      var segs = [], unsealed = 0;
+      g.cuts.forEach(function (c) {
+        if (c.state === 'healed') return;
+        segs = segs.concat(c.segs);
+        if (c.state !== 'sealed') unsealed++;
+      });
+      if (left) {
+        left.textContent = !segs.length ? '(' + (g.queue.length + g.enemies.length) + ' left)' :
+          !unsealed ? T.ui.cutClosing.replace('{n}', g.enemies.length) :
+          T.ui.cutLeft.replace('{n}', segs.filter(function (s) { return s.plug > 0; }).length).replace('{m}', segs.length);
+      }
     }
   }
 
@@ -277,7 +314,7 @@
         '<span class="tag ' + t.def.arm + '">' + T.arm[t.def.arm] + '</span></div>' +
         '<button class="close" data-act="close" title="Close">X</button></div>' +
         '<div class="dyn top"></div><div class="dyn ups"></div><div class="dyn foot"></div>';
-      CTD.Draw.icon(el.querySelector('canvas'), ['tower', t.type], 44);
+      CTD.Draw.icon(el.querySelector('canvas'), ['tower', t.type, CTD.Towers.look(t)], 44);
     }
 
     var html = '';
@@ -289,8 +326,9 @@
         (t.hp > t.maxHp * 0.5 ? '#6cc04a' : t.hp > t.maxHp * 0.25 ? '#f0b429' : '#e2574c') + '"></span></span>' + Math.max(0, Math.ceil(t.hp)) + '</div>';
     }
     if (t.healing) html += '<div class="status active">' + T.status.healing + '</div>';
+    if (t.hot > 0) html += '<div class="status active">' + T.status.inflamed.replace('{n}', Math.round(t.hot * 100)) + '</div>';
     if (t.type === 'eosinophil') {
-      if (t.job) html += '<div class="status priming">' + T.status.eosRocket + ' ' + Math.round(Math.min(1, t.job.t / t.s.armTime) * 100) + '%</div>';
+      if (t.job) html += '<div class="status priming">' + (t.job.go ? T.status.eosFlurry : T.status.eosArm + ' ' + Math.round(Math.min(1, t.job.t / t.s.armTime) * 100) + '%') + '</div>';
       html += '<div class="dots">' + T.status.eosGranules + '<b>' + t.granules + ' / ' + Math.round(t.s.stock) + '</b>' + (t.s.heal ? '' : ' &nbsp; ' + T.status.eosNoHeal) + '</div>';
     }
     if (t.plasmaBoost > 0) html += '<div class="status active">' + T.status.plasmaBoost + ' +' + Math.round(t.plasmaBoost * 100) + '%</div>';
@@ -382,6 +420,14 @@
     clinic('vaccine', !adaptive ? 'Wave ' + R.adaptiveUnlockWave : g.inWave ? 'between waves' : R.vaccineCost + ' ATP',
       adaptive && !g.inWave && g.atp >= R.vaccineCost, g.inWave || !adaptive);
     clinicBtns.vaccine.classList.toggle('selected', info.mode === 'vaccine');
+    // while a cut is open, platelets take the vaccine's place
+    var canPlug = CTD.Injury.anyOpen(g), cutOpen = canPlug || !!CTD.Injury.opening(g);
+    clinicBtns.vaccine.classList.toggle('hidden', cutOpen);
+    clinicBtns.platelet.classList.toggle('hidden', !cutOpen);
+    if (cutOpen) {
+      clinic('platelet', R.plateletCost + ' ATP', canPlug && g.atp >= R.plateletCost, !canPlug);
+      clinicBtns.platelet.classList.toggle('selected', ui.placing === 'platelet');
+    }
     clinic('serum', g.serumCd > 0 ? Math.ceil(g.serumCd) + 's' : !g.inWave ? 'in a wave' : R.serumCost + ' ATP',
       CTD.Game.canSerum(g), g.serumCd > 0 || !g.inWave);
     var artOk = CTD.Game.artUnlocked(g);
