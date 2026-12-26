@@ -12,6 +12,7 @@
   // How fast a cell handles antigen: slower inside a plague cloud, not at all on a plague needle.
   function pace(t) {
     if (t.stabbedBy && t.stabbedBy.def.needle.paralyse) return 0;
+    if (t.engulfed || t.tam) return 0; // swallowed up by a tumor, or turned by it
     return t.sup ? t.sup.present : 1;
   }
   Adaptive.pace = pace;
@@ -70,7 +71,7 @@
       var count = {};
       for (j = 0; j < g.enemies.length; j++) {
         var e = g.enemies[j];
-        if (e.dead) continue;
+        if (e.dead || e.kind === 'tumor') continue; // (a tumor's antigen is not there for the taking: see sim/tumor.js)
         if (CTD.dist(t.x, t.y, e.x, e.y) <= t.s.range + e.radius) count[e.antigen] = (count[e.antigen] || 0) + 1;
       }
       for (a in count) {
@@ -211,6 +212,25 @@
       delete t.active.hiv;
       delete t.learn.hiv;
       delete t.learned.hiv;
+    });
+    return had;
+  };
+
+  // A new tumor has antigens of its own: nothing learned from an earlier one fits it.
+  // (The antigen names are reused, tumor after tumor; what they stand for is not.)
+  Adaptive.forgetTumor = function (g) {
+    var had = false;
+    CTD.Tumor.CLONES.forEach(function (a) {
+      if (g.stats.learned[a]) had = true;
+      delete g.stats.learned[a];
+      g.towers.forEach(function (t) {
+        if (t.samples[a] || t.prime[a] || t.active[a] || t.learn[a] || t.learned[a]) had = true;
+        delete t.samples[a];
+        delete t.prime[a];
+        delete t.active[a];
+        delete t.learn[a];
+        delete t.learned[a];
+      });
     });
     return had;
   };

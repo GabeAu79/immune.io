@@ -33,7 +33,21 @@
       tossT: 1, granules: 0, // eosinophil: seconds to its next granule; how many of its own are out
       spots: null, spotsRange: 0, // eosinophil: stretches of vessel it can reach
       hot: 0, // inflammation near a cut: how much faster it works (see sim/injury.js)
-      shove: null // pushed aside by a cut: { x, y } where it was, and t seconds of the slide left (drawing only)
+      shove: null, // pushed aside by a cut: { x, y } where it was, and t seconds of the slide left (drawing only)
+      // --- a tumor (see sim/tumor.js)
+      near: Infinity, // how far it is from the tumor's edge
+      engulfed: false, // the tumor has grown over it: it is shut down
+      shield: false, // inside a CAR-T's field: safe from the tumor's microenvironment
+      tam: false, tamCd: 0, tamPrey: null, // macrophage: turned by the tumor; seconds until it can be turned again; the cell it is attacking
+      tamBite: 0, // health a turned macrophage has just bitten off it
+      home: null, // CAR-T: where it was put, and goes back to: { x, y }
+      prey: null, engaged: false, // CAR-T: the tumor cell it is after; it is attacking it just now
+      wind: 0, armed: false, // CAR-T: how far it is through getting ready to attack (0..1: arms up, hands change); it is ready
+      readyWave: -1, dash: 1, // CAR-T: the wave it last stopped to get ready in; how many times its speed it is charging at
+      path: null, pathI: 0, navT: 0, goingHome: false, // CAR-T: its way through the tissue, and how far along it is
+      blocked: false, // CAR-T: there is tumor in its range, but the vessel is in the way
+      gunUp: 0, charge: 0, gunAt: null, // CAR-T: how far its rail gun is down (0..1), the shot charging (0..1), the piece of tumor it is aimed at
+      tired: 0, exhausted: false // CAR-T: how much of its stamina is gone (0..1); it has stopped
     };
     Towers.recalc(t);
     t.cd4 = t.s.cd4 || 0;
@@ -405,13 +419,20 @@
   function infectedCell(e) { return e.kind === 'cell' && worthHitting(e); }
   function bacterium(e) { return e.kind === 'bacteria' && worthHitting(e); }
 
+  // A piece of tumor loose in the vessel, not already doomed.
+  function tumorPiece(e) { return e.kind === 'tumor' && e.hp > e.incoming; }
+
   // NK cell: kills infected cells cleanly, and attacks bacteria when there is no
   // infected cell to deal with. Never attacks free virus.
   // It fires a fan of granules. Each one flies to the cell, latches on, and bursts
   // a moment later (see Towers.updateShots). The damage lands when it bursts.
+  // Cancer: it also goes for pieces of tumor in the vessel, and for the tumor cells it
+  // can recognise (no MHC, or tagged by an antibody), before it turns to bacteria.
   act.nk = function (g, t, dt) {
     if (t.cd > 0) return;
-    var e = firstInRange(g, t, Towers.range(t), infectedCell) || firstInRange(g, t, Towers.range(t), bacterium);
+    var range = Towers.range(t);
+    var e = firstInRange(g, t, range, infectedCell) || firstInRange(g, t, range, tumorPiece) ||
+      CTD.Tumor.pick(g, t, range, CTD.Tumor.nkCan, true) || firstInRange(g, t, range, bacterium);
     if (!e) return;
     aimAt(t, e);
     t.cd = t.s.cooldown;
@@ -434,7 +455,9 @@
     if (t.cd > 0) return;
     var range = Towers.range(t);
     function ok(e) { return e.kind !== 'cell' && Towers.knows(g, t, e.antigen); }
-    var e = firstInRange(g, t, range, function (e) { return ok(e) && e.tagT <= 0; }) || firstInRange(g, t, range, ok);
+    // (with nothing in the vessel to shoot at, it tags tumor cells of the clones it has learned)
+    var e = firstInRange(g, t, range, function (e) { return ok(e) && e.tagT <= 0; }) || firstInRange(g, t, range, ok) ||
+      CTD.Tumor.pick(g, t, range, function (e) { return ok(e) && e.tagT <= 0.4; });
     if (!e) return;
     aimAt(t, e);
     var helped = t.help[e.antigen];
@@ -452,6 +475,9 @@
   //           and only when no infected cell needs it.
   //   aim   : locked on. Takes aim along a laser sight (the CD28 lock).
   //   fire  : crosshair locked and flashing; the shot follows.
+  // Cancer: a tumor cell (or a piece of tumor in the vessel) is probed like an infected
+  // cell. One that has thrown its MHC away shows nothing to read: "no MHC", and it is
+  // left alone for longer.
   // t.lock = { state, target, t (seconds in this stage), p (0..1 progress), reserved }
   // Without a living, active helper T-cell in range, probing and aiming run at 25% speed.
   function knowsAny(g, t) {
@@ -475,15 +501,17 @@
 
     if (!c) {
       if (t.cd > 0 || !knowsAny(g, t)) return;
-      e = firstInRange(g, t, range, function (e) { return infectedCell(e) && !t.skip[e.id]; }) ||
+      e = firstInRange(g, t, range, function (e) { return (infectedCell(e) || tumorPiece(e)) && !t.skip[e.id]; }) ||
+        CTD.Tumor.pick(g, t, range, function (e) { return !t.skip[e.id] && e.hp > e.incoming; }) ||
         firstInRange(g, t, range, function (e) { return bacterium(e) && Towers.knows(g, t, e.antigen); });
       if (!e) return;
       c = t.lock = { state: 'probe', target: e, t: 0, p: 0, reserved: 0 };
     }
 
     e = c.target;
-    // Lost it: it died, or wandered well out of range before the lock was complete.
-    if (e.dead || (c.state !== 'fire' && CTD.dist(t.x, t.y, e.x, e.y) > range * 1.2 + e.radius)) {
+    // Lost it: it died, or wandered well out of range before the lock was complete
+    // (or the wave ended: a tumor cell cannot be attacked between waves).
+    if (e.dead || (e.fixed && !g.inWave) || (c.state !== 'fire' && CTD.dist(t.x, t.y, e.x, e.y) > range * 1.2 + e.radius)) {
       Towers.release(t);
       return;
     }
@@ -496,6 +524,13 @@
     if (c.state === 'probe') {
       c.p = c.t / t.s.probeTime;
       if (c.p < 1) return;
+      if (e.fixed && !e.mhc) {
+        t.skip[e.id] = 8;
+        t.lock = null;
+        t.cd = 0.25;
+        g.events.push({ type: 'noMhc', x: e.x, y: e.y - e.radius });
+        return;
+      }
       if (!known) {
         t.skip[e.id] = 2.5;
         t.lock = null;
@@ -503,7 +538,7 @@
         g.events.push({ type: 'noMatch', x: e.x, y: e.y - e.radius });
         return;
       }
-      if (!worthHitting(e)) { t.lock = null; return; } // someone else has it covered
+      if (!(e.kind === 'tumor' ? e.hp > e.incoming : worthHitting(e))) { t.lock = null; return; } // someone else has it covered
       c.state = 'aim';
       c.t = 0;
       c.p = 0;
@@ -527,6 +562,195 @@
       CTD.Enemies.damage(g, e, shotDamage(t, e), { kind: 'cyto', tower: t });
     }
   };
+
+  // CAR-T: it stands where it was put until there is tumor within its range.
+  //   a piece in the vessel : it cannot follow it there. It stops, swings down the rail
+  //                           gun it had as a killer T-cell, and shoots from where it is.
+  //   a tumor it cannot     : (the vessel is in the way) it shoots that too, for much
+  //   walk to                 less than it would do with its hands on it.
+  //   a tumor cell          : it walks to it through the tissue (never across the
+  //                           vessel: see Tumor.carPick) and attacks it, then goes on
+  //                           to the next. With nothing left it walks back to its post.
+  //                           The first one it finds in a wave, it stops for `windup`
+  //                           seconds to get ready and then charges (t.dash times its
+  //                           speed, to make the time up).
+  // Only during a wave. Its stamina, and its field, are worked out in Tumor.update.
+  // Its rail gun on target e: down it comes, then a shot every shotTime seconds, each
+  // worth `worth` seconds of its damage.
+  function carShoot(g, t, dt, e, worth) {
+    if (!t.spotted) g.events.push({ type: 'carSpot', x: t.x, y: t.y });
+    t.spotted = true;
+    t.walking = false;
+    t.armed = false;
+    t.wind = 0;
+    t.dash = 1;
+    t.gunAt = e;
+    t.aim = Math.atan2(e.y - t.y, e.x - t.x);
+    if (t.gunUp < 1) { t.gunUp = Math.min(1, t.gunUp + dt / t.s.deploy); return; }
+    t.charge += dt / t.s.shotTime;
+    if (t.charge >= 1) {
+      t.charge = 0;
+      t.flash = 0.3; // recoil
+      g.events.push({ type: 'rail', x: t.x, y: t.y, tx: e.x, ty: e.y, r: e.radius, antigen: e.antigen });
+      CTD.Enemies.damage(g, e, t.s.damage * worth, { kind: 'car', tower: t });
+    }
+  }
+
+  act.cart = function (g, t, dt) {
+    var T = CTD.Tumor, range = Towers.range(t), e;
+    t.engaged = false;
+    if (t.exhausted) {
+      t.armed = false;
+      t.wind = 0;
+      t.dash = 1;
+      t.gunAt = null;
+      t.charge = 0;
+      t.walking = false;
+      if (t.gunUp > 0) t.gunUp = Math.max(0, t.gunUp - dt / t.s.deploy);
+      return;
+    }
+    var piece = g.inWave ? firstInRange(g, t, range, tumorPiece) : null;
+    if (piece) { carShoot(g, t, dt, piece, t.s.gun); return; }
+
+    e = t.prey;
+    if (e && (e.dead || !g.inWave)) { e = t.prey = null; t.path = null; t.navT = 0; } // (it looks for the next one at once)
+    if (!e && g.inWave && g.tumor) {
+      t.navT -= dt;
+      if (t.navT <= 0) {
+        t.navT = 0.3;
+        var pick = T.carPick(g, t, range);
+        t.blocked = pick === false;
+        if (pick) {
+          if (!t.spotted) g.events.push({ type: 'carSpot', x: t.x, y: t.y });
+          t.spotted = true;
+          e = t.prey = pick.cell;
+          t.path = pick.path;
+          t.pathI = 0;
+          t.goingHome = false;
+          if (t.readyWave !== g.wave) {
+            // the first tumor it has found this wave: it stops where it is to get ready
+            // (in the drawing its arms go up and its hands change), then charges, fast
+            // enough to be there about when it would have been at a walk
+            t.readyWave = g.wave;
+            t.wind = 1e-6;
+            var walk = Math.max(0, CTD.dist(t.x, t.y, e.x, e.y) - t.r - e.radius) / t.s.speed, cap = t.s.dashMax;
+            t.dash = walk > (t.s.windup * cap) / (cap - 1) ? walk / (walk - t.s.windup) : cap;
+            g.events.push({ type: 'carWind', x: t.x, y: t.y });
+          }
+        }
+      }
+    } else if (!g.tumor) {
+      t.blocked = false;
+    }
+    if (!e && t.blocked) {
+      // the tumor is across the vessel: it cannot get to it, so it shoots what it can
+      // see from here (far weaker than getting its hands on it)
+      var far = T.pick(g, t, range, null);
+      if (far) { carShoot(g, t, dt, far, t.s.gunTumor); return; }
+    }
+    t.gunAt = null;
+    t.charge = 0;
+    if (t.gunUp > 0) t.gunUp = Math.max(0, t.gunUp - dt / t.s.deploy); // (it puts the gun away as it sets off)
+    if (t.wind > 0 && e) {
+      // getting ready
+      t.walking = false;
+      t.aim = Math.atan2(e.y - t.y, e.x - t.x);
+      t.wind += dt / t.s.windup;
+      if (t.wind < 1) return;
+      t.wind = 0;
+      t.armed = true;
+      g.events.push({ type: 'carArmed', x: t.x, y: t.y });
+    }
+    if (e) {
+      var d = CTD.dist(t.x, t.y, e.x, e.y);
+      if (d <= t.r + e.radius - 1) {
+        t.walking = false;
+        t.aim = Math.atan2(e.y - t.y, e.x - t.x);
+        t.dash = 1; // (the charge is over)
+        t.armed = true;
+        t.engaged = true;
+        CTD.Enemies.damage(g, e, t.s.damage * dt, { kind: 'car', tower: t });
+        return;
+      }
+    } else {
+      // nothing to go for: it stands down
+      t.armed = false;
+      t.wind = 0;
+      t.dash = 1;
+      if (CTD.dist(t.x, t.y, t.home.x, t.home.y) < 0.5) { // at its post
+        t.walking = false;
+        t.spotted = false;
+        t.goingHome = false;
+        t.path = null;
+        return;
+      }
+      if (!t.goingHome || !t.path) {
+        t.path = T.carWay(g, t.x, t.y, t.home.x, t.home.y) || [{ x: t.home.x, y: t.home.y }];
+        t.pathI = 0;
+        t.goingHome = true;
+      }
+    }
+    if (!t.path || !t.path.length) { t.prey = null; t.path = null; return; } // (no way there after all)
+    // along its way: cutting each corner it can without leaving the tissue
+    var path = t.path;
+    while (t.pathI < path.length - 1 && T.carClear(g, t.x, t.y, path[t.pathI + 1].x, path[t.pathI + 1].y)) t.pathI++;
+    var p = path[t.pathI], dx = p.x - t.x, dy = p.y - t.y, len = Math.sqrt(dx * dx + dy * dy);
+    var step = t.s.speed * (e ? t.dash : 1) * dt;
+    if (len <= step) {
+      t.x = p.x;
+      t.y = p.y;
+      if (t.pathI < path.length - 1) t.pathI++;
+      else if (e) { t.prey = null; t.path = null; } // at the end of the way and still out of reach: look again
+    } else {
+      t.x += (dx / len) * step;
+      t.y += (dy / len) * step;
+      t.aim = Math.atan2(dy, dx);
+    }
+    t.walking = true;
+  };
+
+  // A macrophage the tumor has turned (a tumor-associated macrophage): it leaves the
+  // invaders alone and goes for the nearest immune cell in its range, with the same
+  // lunge it used on them. Each bite takes tamDps x its cooldown. Only during a wave.
+  function tamAct(g, t, dt) {
+    var eat = t.eat, R = CTD.RULES;
+    if (t.cd > 0) t.cd -= dt;
+    if (eat) {
+      eat.t += dt;
+      if (eat.phase === 'out') {
+        var prey = eat.target;
+        if (prey.dead || prey.shield || prey.tam) {
+          eatReturn(eat, false);
+        } else {
+          eat.tx = prey.x;
+          eat.ty = prey.y;
+          eatPlace(t, eat);
+          if (eat.t < eat.out) return;
+          prey.tamBite += R.tamDps * t.s.cooldown;
+          g.events.push({ type: 'tamBite', x: prey.x, y: prey.y });
+          eatReturn(eat, true);
+        }
+      }
+      eatPlace(t, eat);
+      if (eat.t >= eat.back) { t.eat = null; eat = null; }
+    }
+    var best = null, bestD = Towers.range(t);
+    for (var i = 0; g.inWave && i < g.towers.length; i++) {
+      var o = g.towers[i];
+      if (o === t || o.dead || o.tam || o.shield) continue;
+      var d = CTD.dist(t.x, t.y, o.x, o.y) - o.r;
+      if (d < bestD) { best = o; bestD = d; }
+    }
+    t.tamPrey = best;
+    if (!best || t.cd > 0) return;
+    t.aim = Math.atan2(best.y - t.y, best.x - t.x);
+    t.cd = t.s.cooldown;
+    t.eat = {
+      target: best, tx: best.x, ty: best.y, phase: 'out', t: 0,
+      out: Math.min(0.14, t.s.cooldown * 0.3), back: Math.min(0.24, t.s.cooldown * 0.5),
+      ox: eat ? eat.cx : 0, oy: eat ? eat.cy : 0, cx: eat ? eat.cx : 0, cy: eat ? eat.cy : 0, ate: false
+    };
+  }
 
   // Plague clouds: fade them, and mark which cells are standing in one.
   Towers.updateClouds = function (g, dt) {
@@ -559,19 +783,22 @@
       // Health: Staph toxins and the plague's needle (added up by the enemies last
       // tick) take it away; it comes back once the cell has been left alone for a moment.
       if (t.stabbedBy && t.stabbedBy.dead) t.stabbedBy = null;
-      var hurt = Math.min(t.toxRate, R.toxinCap) + t.needleRate;
-      if (hurt > 0) {
-        var byNeedle = t.needleRate > 0;
-        t.hp -= hurt * dt;
+      var hurt = Math.min(t.toxRate, R.toxinCap) + t.needleRate, bite = t.tamBite;
+      if (hurt > 0 || bite > 0) {
+        var byNeedle = t.needleRate > 0, byTam = bite > 0 && !byNeedle;
+        t.tamHurt = byTam; // (for the panel: what is hurting it)
+        t.hp -= hurt * dt + bite;
         t.hurtT = R.cellRegenDelay;
         t.toxRate = 0;
         t.needleRate = 0;
+        t.tamBite = 0;
         if (t.hp <= 0) {
           t.hp = 0;
           t.dead = true;
           Towers.release(t);
           g.stats.cellsLost = (g.stats.cellsLost || 0) + 1;
-          g.events.push({ type: 'cellLost', x: t.x, y: t.y, tower: t.type, by: byNeedle ? 'needle' : 'toxin' });
+          if (byTam) g.stats.cellsLostTam = (g.stats.cellsLostTam || 0) + 1; // (of those, to a turned macrophage)
+          g.events.push({ type: 'cellLost', x: t.x, y: t.y, tower: t.type, by: byNeedle ? 'needle' : byTam ? 'tam' : 'toxin' });
           continue;
         }
       } else if (t.hurtT > 0) {
@@ -579,9 +806,13 @@
       } else if (t.hp < t.maxHp) {
         t.hp = Math.min(t.maxHp, t.hp + R.cellRegen * dt);
       }
-      // A cell on a plague needle is paralysed. A cell in a plague cloud is slowed.
+      // A cell on a plague needle is paralysed, and so is one a tumor has grown over.
+      // A cell in a plague cloud, or in a tumor's microenvironment, is slowed (a CAR-T
+      // shrugs off part of the tumor's).
       if (t.stabbedBy && t.stabbedBy.def.needle.paralyse) continue;
-      if (t.sup) dt *= t.sup.rate;
+      if (t.engulfed) { Towers.release(t); t.eat = null; continue; }
+      if (t.tam) { tamAct(g, t, dt); continue; }
+      if (t.sup) dt *= t.type === 'cart' && t.sup.tumor ? 1 - (1 - t.sup.rate) * (1 - t.s.resist) : t.sup.rate;
       if (t.hot) dt *= 1 + t.hot; // inflamed tissue near a cut: it does everything faster
       if (t.cd > 0) t.cd -= dt;
       if (t.flash > 0) t.flash -= step;
@@ -801,7 +1032,7 @@
     }
     for (i = 0; any && i < g.enemies.length; i++) {
       e = g.enemies[i];
-      if (e.dead || e.kind === 'cell' || e.tunnel || e.cut) continue; // (in a tunnel or a cut: not on the vessel)
+      if (e.dead || e.kind === 'cell' || e.kind === 'tumor' || e.tunnel || e.cut) continue; // (in a tunnel or a cut: not on the vessel)
       for (j = 0; j < g.granules.length; j++) {
         m = g.granules[j];
         if (!m.down || m.dead || Math.abs(m.d - e.d) > e.radius + 3) continue;

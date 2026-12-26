@@ -9,7 +9,7 @@
   var COLORS = {
     macrophage: '#f6c445', neutrophil: '#cfeaf8', nk: '#e2574c', dc: '#2fb8a0',
     helperT: '#4a90e2', bcell: '#fff3c4', killerT: '#3d4fb8', antibody: '#b86a1c',
-    mast: '#c9a6ec', eosinophil: '#ff9e8f'
+    mast: '#c9a6ec', eosinophil: '#ff9e8f', cart: '#6a4bb5'
   };
   Draw.COLORS = COLORS;
 
@@ -117,6 +117,38 @@
       return;
     }
     for (s = -1; s <= 1; s += 2) {
+      if (mood === 'sleep') {
+        // both eyes shut
+        ctx.beginPath();
+        ctx.moveTo(x + s * ex - er, y + ey);
+        ctx.quadraticCurveTo(x + s * ex, y + ey + er * 0.8, x + s * ex + er, y + ey);
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        continue;
+      }
+      if (mood === 'evil') {
+        // yellow eyes with a red slit, under heavy brows
+        ctx.beginPath();
+        ctx.arc(x + s * ex, y + ey, er, 0, TAU);
+        ctx.fillStyle = '#ffe14a';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(x + s * ex + lx, y + ey + ly, er * 0.3, er * 0.68, 0, 0, TAU);
+        ctx.fillStyle = '#c4122a';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x + s * (ex + er * 1.15), y + ey - er * 1.5);
+        ctx.lineTo(x + s * (ex - er * 1.0), y + ey - er * 0.3);
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        continue;
+      }
       if (mood === 'sniper' && s === -1) {
         // one eye shut, taking aim
         ctx.beginPath();
@@ -1216,12 +1248,44 @@
         }
         ctx.globalAlpha = alpha;
       }
+      if (o.tam) {
+        // turned by a tumor: horns, a body gone dark violet, yellow eyes, and fangs
+        for (q = -1; q <= 1; q += 2) {
+          ctx.beginPath();
+          ctx.moveTo(x + q * r * 0.36, y - r * 0.82);
+          ctx.quadraticCurveTo(x + q * r * 0.62, y - r * 1.5, x + q * r * 0.98, y - r * 1.42);
+          ctx.quadraticCurveTo(x + q * r * 0.86, y - r * 1.0, x + q * r * 0.78, y - r * 0.56);
+          ctx.closePath();
+          paint(ctx, '#3a1d5c', 2);
+        }
+      }
       blob(ctx, x, y, r, 5, 0.11, t * 1.6);
-      paint(ctx, COLORS.macrophage);
-      eyes(ctx, x, y, r, aim);
-      if (!look.attack) mouth(ctx, x, y, r, face);
+      paint(ctx, o.tam ? '#7a3fb0' : COLORS.macrophage);
+      eyes(ctx, x, y, r, aim, o.tam ? 'evil' : undefined);
+      if (o.tam && !eat) {
+        // a wide grin, full of teeth
+        ctx.beginPath();
+        ctx.moveTo(x - r * 0.52, y + r * 0.34);
+        ctx.quadraticCurveTo(x, y + r * 0.5, x + r * 0.52, y + r * 0.34);
+        ctx.quadraticCurveTo(x, y + r * 0.98, x - r * 0.52, y + r * 0.34);
+        paint(ctx, '#3a0f1c', 1.8);
+        ctx.beginPath();
+        for (q = 0; q < 4; q++) {
+          var fx = x - r * 0.36 + q * r * 0.24;
+          ctx.moveTo(fx - r * 0.08, y + r * 0.4 + (q === 0 || q === 3 ? -r * 0.02 : r * 0.03));
+          ctx.lineTo(fx, y + r * 0.62);
+          ctx.lineTo(fx + r * 0.08, y + r * 0.4 + (q === 0 || q === 3 ? -r * 0.02 : r * 0.03));
+        }
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      } else if (!look.attack) mouth(ctx, x, y, r, face);
       else if (face === 'smile' && !faceOverride) gear(ctx, type, 'grin', x, y, r, look, sprite);
       else bigMouth(ctx, x, y, r, face);
+    } else if (type === 'cart') {
+      cartBody(ctx, x, y, r, t, aim, o, alpha);
     } else if (type === 'neutrophil') {
       neutrophilGuy(ctx, x, y + r * 0.12, r * 0.72, { state: 'idle', time: t, dir: aim });
     } else if (type === 'mast') {
@@ -1365,46 +1429,7 @@
         var gun = o.gun === undefined ? aim : o.gun, gc = Math.cos(gun), gs = Math.sin(gun), flip = gc < 0 ? -1 : 1;
         var gpx = x, gpy = y + r * GUN_Y, charge = o.charge || 0;
         gearTurned(ctx, type, 'cannon', gpx, gpy, r, look, sprite, gun, flip < 0 ? 'flip' : '');
-        if (charge > 0) {
-          // charging: the vents and the rails glow blue, and sparks gather at the muzzle
-          var beat = 0.5 + 0.5 * Math.sin(t * 16), mx = gpx + gc * r * GUN_LEN, my = gpy + gs * r * GUN_LEN;
-          ctx.globalAlpha = alpha * (0.3 + 0.4 * charge) * (0.7 + 0.3 * beat);
-          ctx.beginPath();
-          for (q = 0; q < 3; q++) {
-            var va = r * (0.48 + q * 0.22), vs = r * 0.09 * flip, vx = gpx + gc * va - gs * vs, vy = gpy + gs * va + gc * vs;
-            ctx.moveTo(vx + r * 0.2, vy);
-            ctx.arc(vx, vy, r * 0.2, 0, TAU);
-          }
-          ctx.fillStyle = '#6fd4ff';
-          ctx.fill();
-          ctx.globalAlpha = alpha * charge;
-          ctx.beginPath();
-          ctx.moveTo(gpx + gc * r * 1.02, gpy + gs * r * 1.02);
-          ctx.lineTo(mx, my);
-          ctx.lineWidth = r * 0.13;
-          ctx.lineCap = 'butt';
-          ctx.strokeStyle = '#b8ecff';
-          ctx.stroke();
-          ctx.globalAlpha = alpha * (0.35 + 0.25 * beat);
-          ctx.beginPath();
-          ctx.arc(mx, my, r * (0.22 + 0.34 * charge), 0, TAU);
-          ctx.fillStyle = '#5fc8ff';
-          ctx.fill();
-          ctx.globalAlpha = alpha;
-          // (more of them, and bigger, the nearer it is to firing)
-          ctx.beginPath();
-          for (q = 0; q < Math.round(4 + 6 * charge); q++) {
-            var ph = (t * 1.5 + q * 0.37) % 1, pa = q * 2.4 + t * 0.9, pd = (1 - ph) * r * 1.15, ps = r * (0.05 + 0.08 * ph);
-            ctx.moveTo(mx + Math.cos(pa) * pd + ps, my + Math.sin(pa) * pd);
-            ctx.arc(mx + Math.cos(pa) * pd, my + Math.sin(pa) * pd, ps, 0, TAU);
-          }
-          ctx.fillStyle = '#c8f0ff';
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(mx, my, r * (0.08 + 0.18 * charge), 0, TAU);
-          ctx.fillStyle = '#ffffff';
-          ctx.fill();
-        }
+        if (charge > 0) railCharge(ctx, gpx, gpy, r, t, alpha, gun, charge);
       }
     }
     if (o.panic) {
@@ -1427,6 +1452,551 @@
     faceOverride = null;
     ctx.restore();
   };
+
+  // A rail gun charging (its mount at gpx, gpy, pointing along `gun`): the vents and
+  // the rails glow blue, and sparks gather at the muzzle. charge: 0..1.
+  function railCharge(ctx, gpx, gpy, r, t, alpha, gun, charge) {
+    // charging: the vents and the rails glow blue, and sparks gather at the muzzle
+    var gc = Math.cos(gun), gs = Math.sin(gun), flip = gc < 0 ? -1 : 1, q;
+    var beat = 0.5 + 0.5 * Math.sin(t * 16), mx = gpx + gc * r * GUN_LEN, my = gpy + gs * r * GUN_LEN;
+    ctx.globalAlpha = alpha * (0.3 + 0.4 * charge) * (0.7 + 0.3 * beat);
+    ctx.beginPath();
+    for (q = 0; q < 3; q++) {
+      var va = r * (0.48 + q * 0.22), vs = r * 0.09 * flip, vx = gpx + gc * va - gs * vs, vy = gpy + gs * va + gc * vs;
+      ctx.moveTo(vx + r * 0.2, vy);
+      ctx.arc(vx, vy, r * 0.2, 0, TAU);
+    }
+    ctx.fillStyle = '#6fd4ff';
+    ctx.fill();
+    ctx.globalAlpha = alpha * charge;
+    ctx.beginPath();
+    ctx.moveTo(gpx + gc * r * 1.02, gpy + gs * r * 1.02);
+    ctx.lineTo(mx, my);
+    ctx.lineWidth = r * 0.13;
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = '#b8ecff';
+    ctx.stroke();
+    ctx.globalAlpha = alpha * (0.35 + 0.25 * beat);
+    ctx.beginPath();
+    ctx.arc(mx, my, r * (0.22 + 0.34 * charge), 0, TAU);
+    ctx.fillStyle = '#5fc8ff';
+    ctx.fill();
+    ctx.globalAlpha = alpha;
+    // (more of them, and bigger, the nearer it is to firing)
+    ctx.beginPath();
+    for (q = 0; q < Math.round(4 + 6 * charge); q++) {
+      var ph = (t * 1.5 + q * 0.37) % 1, pa = q * 2.4 + t * 0.9, pd = (1 - ph) * r * 1.15, ps = r * (0.05 + 0.08 * ph);
+      ctx.moveTo(mx + Math.cos(pa) * pd + ps, my + Math.sin(pa) * pd);
+      ctx.arc(mx + Math.cos(pa) * pd, my + Math.sin(pa) * pd, ps, 0, TAU);
+    }
+    ctx.fillStyle = '#c8f0ff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(mx, my, r * (0.08 + 0.18 * charge), 0, TAU);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+
+  // What a CAR-T's rail gun is drawn as: the killer T-cell's, from its last outfit.
+  var CARLOOK = { stage: 3, attack: true, support: true, kit: true };
+
+  // CAR-T: still a killer T-cell (the blue body, the glare), with machine parts added:
+  // a steel plate over half its face with a lens for an eye, a chest plate with its
+  // core, an aerial, two jointed arms and boots. Its receptors are of two kinds, as a
+  // real CAR-T's are: a couple of its own T-cell receptors still stand on its back
+  // (blue, as it was born with them), and each hand is an engineered one, a CAR
+  // (orange, forked like the antibody its grip is made from).
+  //   o.engaged   it is attacking a tumor cell just now
+  //   o.raise     0..1: its arms are going up over its head (it is getting ready)
+  //   o.saw       0..1: how far its hands have turned into chainsaws (up there; they
+  //               turn back when it stands down), o.sawGleam: 1..0, a glint as they lock
+  //   o.swing     0..1: its arms are coming down from over its head, to point at the tumor
+  //   o.dash      it is charging (streaks behind it, and its feet go like the clappers)
+  //   o.hunt      it has a target (its arms reach for it)
+  //   o.alert     it has found tumor: the lens is red
+  //   o.gleam     1..0 from the moment it found it: the lens flares
+  //   o.walk      it is walking (its boots go up and down)
+  //   o.exhausted it has stopped: grey, slumped, eyes shut, lens dark
+  //   o.gunUp     how far its rail gun is out (0..1: it swings down from straight up
+  //               until it points along o.gun), and o.charge, how near it is to firing
+  function cartBody(ctx, x, y, r, t, aim, o, alpha) {
+    var out = !!o.exhausted, gunUp = Math.max(0, Math.min(1, o.gunUp || 0)), active = !out && (o.engaged || o.hunt) && gunUp <= 0, i, side, a;
+    var body = out ? '#7c85ad' : COLORS.killerT, plate = out ? '#77708a' : COLORS.cart, dark = out ? '#555066' : '#46307f';
+    var trim = out ? '#8f9a8a' : '#7be36a', steel = out ? '#9a9aa5' : '#c9ced8', car = out ? '#a08a70' : '#ff8a2a', tcr = out ? '#8d93ad' : '#8fa6ff';
+    var alert = !out && !!o.alert, gleam = alert ? Math.max(0, Math.min(1, o.gleam || 0)) : 0;
+    var saw = out ? 0 : Math.max(0, Math.min(1, o.saw || 0));
+    var raise = out ? 0 : Math.max(0, Math.min(1, o.raise || 0)), swing = out ? 0 : Math.max(0, Math.min(1, o.swing || 0));
+    if (out) y += r * 0.1;
+    y -= r * 0.1 * raise * (1 - swing); // (it rises on its toes as its arms go up)
+    if (o.dash) {
+      // charging: streaks behind it
+      var bc = -Math.cos(aim), bs = -Math.sin(aim);
+      ctx.lineCap = 'round';
+      for (i = 0; i < 4; i++) {
+        var ph = (t * 3 + i * 0.25) % 1, off = (i - 1.5) * r * 0.5, d0 = r * (1.1 + ph * 0.9), d1 = d0 + r * (0.5 + 0.5 * (1 - ph));
+        ctx.globalAlpha = alpha * 0.75 * (1 - ph);
+        ctx.beginPath();
+        ctx.moveTo(x + bc * d0 - bs * off, y + bs * d0 + bc * off);
+        ctx.lineTo(x + bc * d1 - bs * off, y + bs * d1 + bc * off);
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+      ctx.globalAlpha = alpha;
+    }
+    // boots
+    for (side = -1; side <= 1; side += 2) {
+      var lift = o.walk && !out ? Math.max(0, Math.sin(t * (o.dash ? 24 : 11) + (side > 0 ? Math.PI : 0))) * r * 0.22 : 0;
+      ctx.beginPath();
+      ctx.roundRect(x + side * r * 0.42 - r * 0.24, y + r * 0.8 - lift, r * 0.48, r * 0.4, r * 0.12);
+      paint(ctx, steel, 2);
+    }
+    // arms: at rest they hang at its sides; with a target they reach for it. Getting
+    // ready to attack, they go straight up (raise), the hands turn into chainsaws up
+    // there (saw), and then they come down on the tumor cell (swing).
+    for (side = -1; side <= 1; side += 2) {
+      var grip = o.engaged && saw <= 0 ? 0.5 + 0.5 * Math.sin(t * 18 + side) : 0;
+      var sx, sy, ex, ey, hx, hy, ha;
+      if (active) {
+        sx = x + Math.cos(aim + side * 1.2) * r * 0.9; sy = y + Math.sin(aim + side * 1.2) * r * 0.9;
+        hx = x + Math.cos(aim + side * 0.42) * r * (1.5 + 0.14 * grip); hy = y + Math.sin(aim + side * 0.42) * r * (1.5 + 0.14 * grip);
+        ex = (sx + hx) / 2 + Math.cos(aim + side * 1.5) * r * 0.3; ey = (sy + hy) / 2 + Math.sin(aim + side * 1.5) * r * 0.3;
+        ha = aim - side * 0.25;
+      } else {
+        sx = x + side * r * 0.88; sy = y + r * 0.1;
+        ex = x + side * r * (out ? 1.12 : 1.3); ey = y + r * 0.5;
+        hx = x + side * r * (out ? 1.02 : 1.12); hy = y + r * (out ? 1.02 : 0.92);
+        ha = Math.PI / 2;
+      }
+      if (raise > 0) {
+        // up: hands high over its head, pointing at the sky
+        var u = [x + side * r * 0.86, y - r * 0.25, x + side * r * 1.42, y - r * 0.85, x + side * r * 1.0, y - r * 1.8, -Math.PI / 2 + side * 0.24];
+        var from = [sx, sy, ex, ey, hx, hy, ha], k = raise;
+        if (swing > 0) {
+          // ...and down: drawn in close, the saws on the tumor cell
+          var cx0 = x + Math.cos(aim + side * 1.2) * r * 0.9, cy0 = y + Math.sin(aim + side * 1.2) * r * 0.9;
+          var cx2 = x + Math.cos(aim + side * 0.42) * r * 1.15, cy2 = y + Math.sin(aim + side * 0.42) * r * 1.15;
+          from = u;
+          u = [cx0, cy0, (cx0 + cx2) / 2 + Math.cos(aim + side * 1.5) * r * 0.3, (cy0 + cy2) / 2 + Math.sin(aim + side * 1.5) * r * 0.3, cx2, cy2, aim - side * 0.2];
+          k = swing;
+        }
+        sx = from[0] + (u[0] - from[0]) * k; sy = from[1] + (u[1] - from[1]) * k;
+        ex = from[2] + (u[2] - from[2]) * k; ey = from[3] + (u[3] - from[3]) * k;
+        hx = from[4] + (u[4] - from[4]) * k; hy = from[5] + (u[5] - from[5]) * k;
+        var turn = u[6] - from[6];
+        while (turn > Math.PI) turn -= TAU;
+        while (turn < -Math.PI) turn += TAU;
+        ha = from[6] + turn * k;
+      }
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(hx, hy);
+      cord(ctx, steel, r * 0.2);
+      ctx.beginPath();
+      ctx.arc(ex, ey, r * 0.13, 0, TAU);
+      paint(ctx, plate, 1.5);
+      if (saw > 0.02) {
+        // the hand has become a chainsaw: the bar slides out of an orange housing, and
+        // the chain runs round it (fast, once it is cutting)
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(ha);
+        if (o.engaged) ctx.translate(Math.sin(t * 70 + side) * 0.7, 0); // it judders
+        var bar = r * 1.3 * saw, run = (t * (o.engaged ? 9 : 2.5)) % 1;
+        ctx.beginPath();
+        ctx.roundRect(r * 0.1, -r * 0.2, bar, r * 0.4, r * 0.2);
+        paint(ctx, '#cfd4de', 1.8);
+        // the chain's teeth, running round the bar
+        ctx.beginPath();
+        for (i = 0; i < 6; i++) {
+          var tx = r * (0.22 + (i + run) * 0.22);
+          if (tx > r * 0.1 + bar - r * 0.16) continue;
+          ctx.moveTo(tx, -r * 0.2); ctx.lineTo(tx + r * 0.09, -r * 0.37); ctx.lineTo(tx + r * 0.15, -r * 0.2);
+          ctx.moveTo(tx, r * 0.2); ctx.lineTo(tx - r * 0.09, r * 0.37); ctx.lineTo(tx - r * 0.15, r * 0.2);
+        }
+        ctx.lineJoin = 'round';
+        ctx.fillStyle = '#eef1f6';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        if (bar > r * 0.5) {
+          ctx.beginPath();
+          ctx.moveTo(r * 0.3, 0);
+          ctx.lineTo(r * 0.1 + bar - r * 0.22, 0);
+          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = '#8d95a6';
+          ctx.stroke();
+        }
+        // the housing (it is the CAR's colour: the hand turned into it)
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.3, -r * 0.3, r * 0.62, r * 0.6, r * 0.12);
+        paint(ctx, car, 2);
+        ctx.fillStyle = INK;
+        ctx.fillRect(-r * 0.16, -r * 0.14, r * 0.07, r * 0.28);
+        ctx.fillRect(-r * 0.02, -r * 0.14, r * 0.07, r * 0.28);
+        if (o.sawGleam > 0) {
+          // a gleam at the tip as the saw locks out
+          var gl = r * (0.3 + 0.9 * o.sawGleam), gw = r * 0.07 * o.sawGleam, gx = r * 0.1 + bar;
+          ctx.beginPath();
+          ctx.moveTo(gx - gl, 0); ctx.lineTo(gx, -gw); ctx.lineTo(gx + gl, 0); ctx.lineTo(gx, gw);
+          ctx.closePath();
+          ctx.moveTo(gx, -gl); ctx.lineTo(gx + gw, 0); ctx.lineTo(gx, gl); ctx.lineTo(gx - gw, 0);
+          ctx.closePath();
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+      // the hand is a CAR: a forked grip (it opens and shuts) with a knob on each tip
+      var open = 0.6 - 0.38 * grip;
+      ctx.beginPath();
+      ctx.moveTo(hx + Math.cos(ha - open) * r * 0.4, hy + Math.sin(ha - open) * r * 0.4);
+      ctx.lineTo(hx, hy);
+      ctx.lineTo(hx + Math.cos(ha + open) * r * 0.4, hy + Math.sin(ha + open) * r * 0.4);
+      cord(ctx, car, r * 0.13);
+      for (i = -1; i <= 1; i += 2) {
+        ctx.beginPath();
+        ctx.arc(hx + Math.cos(ha + i * open) * r * 0.42, hy + Math.sin(ha + i * open) * r * 0.42, r * 0.1, 0, TAU);
+        paint(ctx, car, 1.4);
+      }
+    }
+    // on its back, two of the receptors it was born with (they stand still)
+    for (i = 0; i < 2; i++) {
+      a = -2.62 + i * 0.5;
+      var c = Math.cos(a), sn = Math.sin(a), bx = x + c * (r + r * 0.42), by = y + sn * (r + r * 0.42);
+      ctx.beginPath();
+      ctx.moveTo(x + c * r * 0.9, y + sn * r * 0.9);
+      ctx.lineTo(bx, by);
+      ctx.moveTo(bx - sn * r * 0.2, by + c * r * 0.2);
+      ctx.lineTo(bx + sn * r * 0.2, by - c * r * 0.2);
+      cord(ctx, tcr, r * 0.12);
+    }
+    // the aerial
+    ctx.beginPath();
+    ctx.moveTo(x + r * 0.34, y - r * 0.9);
+    ctx.lineTo(x + r * 0.52, y - r * 1.5);
+    cord(ctx, steel, 1.6);
+    ctx.beginPath();
+    ctx.arc(x + r * 0.52, y - r * 1.5, r * 0.13, 0, TAU);
+    paint(ctx, out ? '#5a5466' : alert ? '#ff4d4d' : Math.sin(t * 5) > 0 ? '#7be36a' : '#3f8a3a', 1.5);
+    // the body: a killer T-cell's
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    paint(ctx, body);
+    var saved = faceOverride;
+    faceOverride = null;
+    eyes(ctx, x, y, r, aim, out ? 'sleep' : 'angry');
+    mouth(ctx, x, y, r, o.engaged ? 'flat' : 'frown');
+    faceOverride = saved;
+    // plating, cut to the body's outline: the chest, and one side of the face
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r - 1.3, 0, TAU);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(x - r, y + r * 0.66);
+    ctx.lineTo(x - r * 0.3, y + r * 0.66);
+    ctx.lineTo(x, y + r * 0.82);
+    ctx.lineTo(x + r * 0.3, y + r * 0.66);
+    ctx.lineTo(x + r, y + r * 0.66);
+    ctx.lineTo(x + r, y + r * 1.1);
+    ctx.lineTo(x - r, y + r * 1.1);
+    ctx.closePath();
+    paint(ctx, plate, 1.8);
+    ctx.beginPath();
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x - r * 0.2, y - r);
+    ctx.lineTo(x - r * 0.06, y - r * 0.2);
+    ctx.lineTo(x - r * 0.3, y + r * 0.26);
+    ctx.lineTo(x - r, y + r * 0.4);
+    ctx.closePath();
+    paint(ctx, steel, 1.8);
+    ctx.fillStyle = trim;
+    ctx.fillRect(x - r, y + r * 0.27, r * 0.72, r * 0.09);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(x - r * 0.24, y - r * 0.7, r * 0.045, 0, TAU);
+    ctx.arc(x - r * 0.78, y + r * 0.12, r * 0.045, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    // the lens
+    ctx.beginPath();
+    ctx.arc(x - r * 0.42, y - r * 0.12, r * 0.25, 0, TAU);
+    paint(ctx, dark, 1.8);
+    ctx.beginPath();
+    ctx.arc(x - r * 0.42 + (out ? 0 : Math.cos(aim) * r * 0.05), y - r * 0.12 + (out ? 0 : Math.sin(aim) * r * 0.05), r * 0.13, 0, TAU);
+    ctx.fillStyle = out ? '#2c2838' : alert ? '#ff2a2a' : '#fff27a';
+    ctx.fill();
+    if (alert) {
+      // it has found tumor: the lens burns red, with a glint that flares up at the
+      // moment it sees it and then keeps winking
+      var lx = x - r * 0.42, ly = y - r * 0.12, wink = Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 6);
+      var flare = Math.max(gleam * gleam * (3 - 2 * gleam), wink * 0.45);
+      ctx.save();
+      ctx.globalAlpha = alpha * (0.3 + 0.3 * flare);
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * (0.3 + 0.22 * flare), 0, TAU);
+      ctx.fillStyle = '#ff3b30';
+      ctx.fill();
+      ctx.globalAlpha = alpha;
+      if (flare > 0.03) {
+        var fl = r * (0.25 + 1.1 * flare), fw = r * (0.03 + 0.06 * flare);
+        ctx.beginPath();
+        ctx.moveTo(lx - fl, ly); ctx.lineTo(lx, ly - fw); ctx.lineTo(lx + fl, ly); ctx.lineTo(lx, ly + fw);
+        ctx.closePath();
+        ctx.moveTo(lx, ly - fl * 0.6); ctx.lineTo(lx + fw, ly); ctx.lineTo(lx, ly + fl * 0.6); ctx.lineTo(lx - fw, ly);
+        ctx.closePath();
+        ctx.fillStyle = '#ffd0c8';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * (0.05 + 0.05 * flare), 0, TAU);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.restore();
+    }
+    // the core, in the middle of the chest plate
+    ctx.beginPath();
+    ctx.arc(x, y + r * 0.84, r * 0.13, 0, TAU);
+    paint(ctx, out ? '#6a5a4a' : '#ff8a2a', 1.5);
+    // the rail gun it had as a killer T-cell: it comes up pointing at the sky, and
+    // falls level until it points at its target
+    if (gunUp > 0) {
+      var gun = o.gun === undefined ? aim : o.gun, e = gunUp * gunUp * (3 - 2 * gunUp);
+      var diff = gun + Math.PI / 2;
+      while (diff > Math.PI) diff -= TAU;
+      while (diff < -Math.PI) diff += TAU;
+      var ang = -Math.PI / 2 + diff * e, gpx = x, gpy = y + r * GUN_Y, k = Math.min(1, gunUp * 2.5);
+      ctx.save();
+      ctx.globalAlpha = alpha * Math.min(1, gunUp * 4);
+      ctx.translate(gpx, gpy);
+      ctx.scale(k, k);
+      gearTurned(ctx, 'killerT', 'cannon', 0, 0, r, CARLOOK, false, ang, Math.cos(ang) < 0 ? 'flip' : '');
+      ctx.restore();
+      if (gunUp >= 1 && o.charge > 0) railCharge(ctx, gpx, gpy, r, t, alpha, ang, Math.min(1, o.charge));
+    }
+  }
+
+  // ---------------------------------------------------------------- cancer
+
+  // What a tumor cell of each clone looks like: [fill, shade]. (Clone A is the mauve
+  // of the tumor itself; the later clones take the colour of their antigen.)
+  var TUMOR = { tumor: ['#b0567f', '#7a2f5a'], tumorB: ['#4f9f93', '#256257'], tumorC: ['#c49632', '#7d5a0c'] };
+  var TUMOR_GROW = 0.5; // seconds a new tumor cell takes to bud off its parent (drawing only)
+
+  // One tumor cell: lumpy, with a nucleus far too big for it.
+  //   o.antigen  which clone (its colour)
+  //   o.mhc      false: it has thrown its MHC away (bald and pale; otherwise it has
+  //              little flags all round: the MHC a killer T-cell reads)
+  //   o.root     the cell it all began with: two nuclei, and a face
+  //   o.seed     0..1, so that no two look the same
+  function tumorBody(ctx, x, y, r, o) {
+    var col = TUMOR[o.antigen] || TUMOR.tumor, seed = o.seed || 0, i, a;
+    if (o.mhc !== false) {
+      // MHC: short pegs with a square flag
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      for (i = 0; i < 5; i++) {
+        a = (i / 5) * TAU + seed * 6;
+        ctx.moveTo(x + Math.cos(a) * r * 0.9, y + Math.sin(a) * r * 0.9);
+        ctx.lineTo(x + Math.cos(a) * r * 1.26, y + Math.sin(a) * r * 1.26);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#fff6d8';
+      for (i = 0; i < 5; i++) {
+        a = (i / 5) * TAU + seed * 6;
+        ctx.fillRect(x + Math.cos(a) * r * 1.3 - 1.6, y + Math.sin(a) * r * 1.3 - 1.6, 3.2, 3.2);
+        ctx.strokeRect(x + Math.cos(a) * r * 1.3 - 1.6, y + Math.sin(a) * r * 1.3 - 1.6, 3.2, 3.2);
+      }
+    }
+    ctx.beginPath();
+    for (i = 0; i <= 26; i++) {
+      a = (i / 26) * TAU;
+      var rr = r * (1 + 0.12 * Math.sin(3 * a + seed * 9) + 0.07 * Math.sin(5 * a + seed * 17));
+      if (i === 0) ctx.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); else ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    paint(ctx, o.mhc === false ? mixColor(col[0], '#ffffff', 0.42) : col[0], 2.2);
+    // the nucleus (two, in the root)
+    ctx.fillStyle = o.mhc === false ? mixColor(col[1], '#ffffff', 0.25) : col[1];
+    ctx.beginPath();
+    if (o.root) {
+      ctx.ellipse(x - r * 0.3, y - r * 0.38, r * 0.34, r * 0.26, seed * 3, 0, TAU);
+      ctx.ellipse(x + r * 0.32, y - r * 0.34, r * 0.28, r * 0.24, -seed * 2, 0, TAU);
+    } else {
+      ctx.ellipse(x + r * 0.1 * Math.cos(seed * 7), y + r * 0.06 * Math.sin(seed * 5), r * 0.5, r * 0.38, seed * 3, 0, TAU);
+    }
+    ctx.fill();
+    if (o.root) {
+      // a face: two eyes that do not match, in its nuclei, and a crooked grin
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.3, y - r * 0.38, r * 0.17, 0, TAU);
+      ctx.arc(x + r * 0.32, y - r * 0.34, r * 0.11, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(x - r * 0.27, y - r * 0.36, r * 0.07, 0, TAU);
+      ctx.arc(x + r * 0.33, y - r * 0.33, r * 0.05, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.5, y + r * 0.22);
+      ctx.lineTo(x - r * 0.25, y + r * 0.42);
+      ctx.lineTo(x - r * 0.05, y + r * 0.26);
+      ctx.lineTo(x + r * 0.15, y + r * 0.44);
+      ctx.lineTo(x + r * 0.34, y + r * 0.28);
+      ctx.lineTo(x + r * 0.5, y + r * 0.4);
+      ctx.lineWidth = 1.7;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    }
+  }
+
+  // A piece of tumor loose in the vessel: a clump of tumor cells, the middle one scowling.
+  function chunkBody(ctx, x, y, r, phase) {
+    var spots = [[-0.52, -0.3, 0.5, 'tumor', 0.2], [0.5, -0.36, 0.46, 'tumorB', 0.5], [0.56, 0.34, 0.44, 'tumor', 0.8], [-0.44, 0.44, 0.48, 'tumorC', 0.35]];
+    var turn = Math.sin(phase * 0.7) * 0.12;
+    for (var i = 0; i < spots.length; i++) {
+      var q = spots[i], ca = Math.cos(turn), sa = Math.sin(turn);
+      tumorBody(ctx, x + (q[0] * ca - q[1] * sa) * r, y + (q[0] * sa + q[1] * ca) * r, r * q[2], { antigen: q[3], seed: q[4], mhc: i % 2 ? false : true });
+    }
+    tumorBody(ctx, x, y, r * 0.62, { antigen: 'tumor', seed: 0.61, root: true });
+  }
+
+  // A picture that is only redrawn when its key changes, covering just the part of
+  // the playfield it needs: { canvas, key, x, y, w, h }.
+  function layer(L, key, x0, y0, x1, y1, draw) {
+    key = spriteK + '|' + key;
+    if (L.key === key) return;
+    var k = spriteK;
+    L.key = key;
+    L.x = Math.floor(x0);
+    L.y = Math.floor(y0);
+    L.w = Math.max(1, Math.ceil(x1) - L.x);
+    L.h = Math.max(1, Math.ceil(y1) - L.y);
+    if (!L.canvas) L.canvas = document.createElement('canvas');
+    L.canvas.width = L.w * k;
+    L.canvas.height = L.h * k;
+    var c = L.canvas.getContext('2d');
+    c.setTransform(k, 0, 0, k, -L.x * k, -L.y * k);
+    draw(c);
+  }
+  var hazeLayer = { key: '' }, cellsLayer = { key: '' };
+
+  // The tumor: the haze of its microenvironment, then its cells. The cells that are
+  // fully grown are kept as one picture; the ones still budding, the antibody tags and
+  // the health bars are drawn every frame.
+  function drawTumor(ctx, g, time) {
+    var tm = g.tumor;
+    if (!tm) return;
+    var cells = tm.cells, reach = CTD.Tumor.reach(g), i, c, grown = 0;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (i = 0; i < cells.length; i++) {
+      c = cells[i];
+      if (c.age >= TUMOR_GROW) grown++;
+      x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x); y1 = Math.max(y1, c.y);
+    }
+    if (reach > 0) {
+      var pad = reach + 18;
+      layer(hazeLayer, 'haze' + tm.id + ':' + tm.rev + ':' + tm.stage, x0 - pad, y0 - pad, x1 + pad, y1 + pad, function (hc) {
+        hc.beginPath();
+        for (var q = 0; q < cells.length; q++) {
+          hc.moveTo(cells[q].x + reach + cells[q].radius, cells[q].y);
+          hc.arc(cells[q].x, cells[q].y, reach + cells[q].radius, 0, TAU);
+        }
+        // the outline of the whole haze: every circle's edge, less what lies inside another
+        hc.setLineDash([7, 6]);
+        hc.lineWidth = 4;
+        hc.strokeStyle = 'rgba(118, 48, 170, 0.75)';
+        hc.stroke();
+        hc.globalCompositeOperation = 'destination-out';
+        hc.fill();
+        hc.globalCompositeOperation = 'source-over';
+        hc.fillStyle = 'rgba(128, 58, 182, 0.17)';
+        hc.fill();
+      });
+      ctx.globalAlpha = 0.8 + 0.2 * Math.sin(time * 1.7);
+      ctx.drawImage(hazeLayer.canvas, hazeLayer.x, hazeLayer.y, hazeLayer.w, hazeLayer.h);
+      ctx.globalAlpha = 1;
+    }
+    layer(cellsLayer, 'cells' + tm.id + ':' + tm.rev + ':' + grown, x0 - 22, y0 - 22, x1 + 22, y1 + 22, function (cc) {
+      for (var q = 0; q < cells.length; q++) {
+        if (cells[q].age >= TUMOR_GROW) tumorBody(cc, cells[q].x, cells[q].y, cells[q].radius, cells[q]);
+      }
+    });
+    ctx.drawImage(cellsLayer.canvas, cellsLayer.x, cellsLayer.y, cellsLayer.w, cellsLayer.h);
+    for (i = 0; i < cells.length; i++) {
+      c = cells[i];
+      if (c.age < TUMOR_GROW) {
+        // budding off its parent
+        var k = smooth(c.age / TUMOR_GROW);
+        tumorBody(ctx, c.fx + (c.x - c.fx) * k, c.fy + (c.y - c.fy) * k, c.radius * (0.35 + 0.65 * k), c);
+        continue;
+      }
+      if (c.tagT > 0) {
+        for (var a = 0; a < 2; a++) {
+          var ta = c.seed * 6 + a * Math.PI + time * 0.6;
+          antibodyY(ctx, c.x + Math.cos(ta) * (c.radius + 7), c.y + Math.sin(ta) * (c.radius + 7), ta + Math.PI, 6, COLORS.antibody, 1.7);
+        }
+      }
+      if (c.hp < c.maxHp) {
+        var w = c.radius * 1.7, f = Math.max(0, c.hp / c.maxHp);
+        ctx.fillStyle = INK;
+        ctx.fillRect(c.x - w / 2 - 1, c.y - c.radius - 8, w + 2, 5);
+        ctx.fillStyle = f > 0.5 ? '#6cc04a' : f > 0.25 ? '#f0b429' : '#e2574c';
+        ctx.fillRect(c.x - w / 2, c.y - c.radius - 7, w * f, 3);
+      }
+    }
+  }
+
+  // On top of the cells: which stage the tumor is at, and the grip each turned
+  // macrophage has on the cell it is attacking.
+  function drawTumorOver(ctx, g, time) {
+    var tm = g.tumor, i, t;
+    if (!tm) return;
+    var top = Infinity, mx = 0;
+    for (i = 0; i < tm.cells.length; i++) { top = Math.min(top, tm.cells[i].y); mx += tm.cells[i].x; }
+    ctx.font = font(12);
+    ctx.textAlign = 'center';
+    outlined(ctx, CTD.TEXT.ui.tumorStageFloat.replace('{n}', tm.stage), mx / tm.cells.length, Math.max(14, top - 20), '#f0a6d0', 3.5);
+  }
+
+  // A CAR-T's A.T. field: concentric octagons, with a pulse running outward.
+  //   lit: it is holding the tumor's microenvironment off just now
+  function octagon(ctx, x, y, r, turn) {
+    for (var i = 0; i <= 8; i++) {
+      var a = turn + (i / 8) * TAU + Math.PI / 8;
+      if (i === 0) ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    }
+  }
+  function drawField(ctx, x, y, r, time, lit) {
+    var pulse = (time * 0.55) % 1;
+    ctx.beginPath();
+    octagon(ctx, x, y, r, 0);
+    ctx.fillStyle = 'rgba(255, 150, 40, ' + (lit ? 0.1 : 0.05) + ')';
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = lit ? 2.6 : 2;
+    ctx.strokeStyle = 'rgba(255, 140, 30, ' + (lit ? 0.75 + 0.2 * Math.sin(time * 14) : 0.5) + ')';
+    ctx.stroke();
+    ctx.beginPath();
+    octagon(ctx, x, y, r * 0.66, 0);
+    octagon(ctx, x, y, r * 0.33, 0);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 170, 60, ' + (lit ? 0.4 : 0.22) + ')';
+    ctx.stroke();
+    ctx.beginPath();
+    octagon(ctx, x, y, r * pulse, 0);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255, 200, 110, ' + (1 - pulse) * (lit ? 0.8 : 0.45) + ')';
+    ctx.stroke();
+  }
 
   // ---------------------------------------------------------------- invaders
 
@@ -2306,6 +2876,10 @@
       bacteriaBody(ctx, type, x, y, r, phase, o);
     } else if (def.kind === 'protist') {
       toxoBody(ctx, x, y, r, phase, o.ang || 0);
+    } else if (def.chunk) {
+      chunkBody(ctx, x, y, r, phase);
+    } else if (def.kind === 'tumor') {
+      tumorBody(ctx, x, y, r, { antigen: def.antigen, seed: 0.37, root: true });
     } else if (def.wall) {
       if (def.detect <= 0 && !o.tagged) ctx.globalAlpha *= 0.75;
       infectedWallCell(ctx, x, y, r, def.antigen, phase, o);
@@ -2350,10 +2924,10 @@
     var kind = art[0], s = size / 2;
     if (kind === 'tower') {
       // art[2]: the look to show it in (Towers.look), if not as placed
-      Draw.tower(ctx, art[1], cx, cy, s * (art[2] && art[2].stage > 1 ? 0.5 : 0.62), { t: 1, look: art[2], plasma: !!art[2] && art[1] === 'bcell' && art[2].stage >= 3 });
+      Draw.tower(ctx, art[1], cx, cy, s * (art[1] === 'cart' ? 0.46 : art[2] && art[2].stage > 1 ? 0.5 : 0.62), { t: 1, look: art[2], plasma: !!art[2] && art[1] === 'bcell' && art[2].stage >= 3 });
     } else if (kind === 'enemy') {
       var def = CTD.ENEMIES[art[1]];
-      var scale = def.kind === 'cell' ? (def.boss ? 0.62 : 0.72) : def.kind === 'parasite' ? 0.56 : def.kind === 'bacteria' ? ({ staph: 0.6, ecoli: 0.46, strep: 0.5, tb: 0.58, plague: 0.46 })[art[1]] : 0.5;
+      var scale = def.kind === 'tumor' ? (def.chunk ? 0.5 : 0.56) : def.kind === 'cell' ? (def.boss ? 0.62 : 0.72) : def.kind === 'parasite' ? 0.56 : def.kind === 'bacteria' ? ({ staph: 0.6, ecoli: 0.46, strep: 0.5, tb: 0.58, plague: 0.46 })[art[1]] : 0.5;
       Draw.enemy(ctx, art[1], cx, cy, { r: s * scale, phase: 1 });
     } else if (kind === 'fever') {
       ctx.lineWidth = 3; ctx.strokeStyle = INK;
@@ -2450,6 +3024,122 @@
       ctx.closePath();
       ctx.fillStyle = '#2a0509';
       ctx.fill();
+    } else if (kind === 'tumor') {
+      // a tumor at stage art[1]: one cell, then a clump with its haze, then a bigger and more mixed one
+      var st = +art[1] || 1, lay = st === 1 ? [[0, 0, 0.62, 'tumor', true, true]] :
+        st === 2 ? [[-0.3, -0.22, 0.34, 'tumor', true], [0.34, -0.2, 0.32, 'tumorB', true], [0.3, 0.36, 0.3, 'tumor', false], [-0.34, 0.34, 0.3, 'tumorB', true], [0, 0.04, 0.38, 'tumor', true, true]] :
+          [[-0.5, -0.34, 0.27, 'tumor', true], [0, -0.52, 0.26, 'tumorC', true], [0.5, -0.32, 0.27, 'tumorB', false], [0.56, 0.2, 0.26, 'tumor', true], [0.2, 0.54, 0.26, 'tumorC', false],
+            [-0.3, 0.52, 0.27, 'tumorB', true], [-0.58, 0.14, 0.25, 'tumor', false], [0, 0, 0.36, 'tumor', true, true]];
+      if (st > 1) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, s * 0.96, 0, TAU);
+        ctx.fillStyle = 'rgba(128, 58, 182, 0.18)';
+        ctx.fill();
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(118, 48, 170, 0.7)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      lay.forEach(function (q, i) { tumorBody(ctx, cx + q[0] * s, cy + q[1] * s, q[2] * s, { antigen: q[3], mhc: q[4], root: !!q[5], seed: 0.13 + i * 0.21 }); });
+    } else if (kind === 'chemo') {
+      // a drip bag, its line, and a drop
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s * 0.88); ctx.lineTo(cx, cy - s * 0.66);
+      ctx.moveTo(cx, cy + s * 0.3); ctx.lineTo(cx, cy + s * 0.52);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(cx - s * 0.4, cy - s * 0.68, s * 0.8, s * 1.0, s * 0.16);
+      paint(ctx, '#f4fbe6', 2.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cx - s * 0.4, cy - s * 0.68, s * 0.8, s * 1.0, s * 0.16);
+      ctx.clip();
+      ctx.fillStyle = '#b6dc4a';
+      ctx.fillRect(cx - s * 0.4, cy - s * 0.24, s * 0.8, s * 0.6);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.roundRect(cx - s * 0.4, cy - s * 0.68, s * 0.8, s * 1.0, s * 0.16);
+      ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + s * 0.58);
+      ctx.quadraticCurveTo(cx + s * 0.17, cy + s * 0.84, cx, cy + s * 0.92);
+      ctx.quadraticCurveTo(cx - s * 0.17, cy + s * 0.84, cx, cy + s * 0.58);
+      paint(ctx, '#b6dc4a', 2);
+    } else if (kind === 'tube') {
+      // the lab's test tube. art[2]: 1 when there is a killer T-cell asleep in it (in
+      // its growth medium); art[1]: how far along that one is (0..1)
+      var prog = Math.max(0, Math.min(1, +art[1] || 0)), inUse = +art[2] > 0;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(0.22);
+      function glass() {
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.36, -s * 0.8);
+        ctx.lineTo(-s * 0.36, s * 0.45);
+        ctx.arc(0, s * 0.45, s * 0.36, Math.PI, 0, true);
+        ctx.lineTo(s * 0.36, -s * 0.8);
+      }
+      glass();
+      ctx.fillStyle = '#eef6fb';
+      ctx.fill();
+      if (inUse) {
+        ctx.save();
+        glass();
+        ctx.clip();
+        ctx.fillStyle = '#ff9db4'; // growth medium
+        ctx.fillRect(-s * 0.4, -s * 0.5, s * 0.8, s * 1.4);
+        ctx.restore();
+        var cr = s * 0.25, cyy = s * 0.28;
+        ctx.beginPath();
+        ctx.arc(0, cyy, cr, 0, TAU);
+        paint(ctx, COLORS.killerT, 2);
+        ctx.beginPath();
+        ctx.moveTo(-cr * 0.62, cyy - cr * 0.2); ctx.lineTo(-cr * 0.17, cyy - cr * 0.2);
+        ctx.moveTo(cr * 0.17, cyy - cr * 0.2); ctx.lineTo(cr * 0.62, cyy - cr * 0.2);
+        ctx.lineWidth = 1.6; ctx.strokeStyle = INK; ctx.stroke();
+        if (prog > 0.4) {
+          ctx.beginPath();
+          ctx.arc(0, cyy + cr * 0.4, cr * 0.32, 0, TAU);
+          ctx.fillStyle = '#ff8a2a';
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.beginPath();
+        ctx.arc(-s * 0.14, -s * 0.22, s * 0.06, 0, TAU);
+        ctx.arc(s * 0.12, -s * 0.34, s * 0.045, 0, TAU);
+        ctx.fill();
+      }
+      glass();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.48, -s * 0.8); ctx.lineTo(s * 0.48, -s * 0.8);
+      ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.restore();
+    } else if (kind === 'uv') {
+      // the sun, a ray of ultraviolet, and a stretch of DNA with a kink where it struck
+      ctx.beginPath();
+      ctx.arc(cx - s * 0.5, cy - s * 0.5, s * 0.3, 0, TAU);
+      paint(ctx, '#ffd23f', 2.5);
+      ctx.strokeStyle = '#8a4bd0'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.26, cy - s * 0.26);
+      for (var z = 1; z <= 5; z++) ctx.lineTo(cx - s * 0.26 + z * s * 0.11 + (z % 2 ? s * 0.07 : -s * 0.07), cy - s * 0.26 + z * s * 0.11 - (z % 2 ? s * 0.07 : -s * 0.07));
+      ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.6, cy + s * 0.36); ctx.lineTo(cx + s * 0.2, cy + s * 0.36); ctx.lineTo(cx + s * 0.38, cy + s * 0.24); ctx.lineTo(cx + s * 0.8, cy + s * 0.36);
+      ctx.moveTo(cx - s * 0.6, cy + s * 0.7); ctx.lineTo(cx + s * 0.8, cy + s * 0.7);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (var b = 0; b < 6; b++) {
+        var bx = cx - s * 0.5 + b * s * 0.24;
+        ctx.strokeStyle = b === 3 || b === 4 ? '#e2574c' : ['#4a90e2', '#6cc04a', '#f0b429'][b % 3];
+        ctx.beginPath();
+        ctx.moveTo(bx, cy + s * (b === 3 || b === 4 ? 0.32 : 0.38)); ctx.lineTo(bx, cy + s * 0.68);
+        ctx.stroke();
+      }
     } else if (kind === 'antigens') {
       var n = CTD.ANTIGEN_ORDER.length, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
       var gap = (s * 1.7) / cols;
@@ -2471,6 +3161,172 @@
     var ctx = canvas.getContext('2d');
     ctx.setTransform(k, 0, 0, k, 0, 0);
     Draw.art(ctx, art, size / 2, size / 2, size);
+  };
+
+  // The lab's test tubes, for the panel at the top right of the tissue (ui/hud.js).
+  //   tubes  : the CAR-Ts in the making, { id, rounds (waves still to go) }
+  //   slots  : how many tubes there are (the rest stand empty)
+  //   rounds : how many waves the whole job takes
+  // Each tube in use is full of growth medium, with bubbles rising through it and
+  // tumor antigens drifting in it, and a killer T-cell fast asleep under an oxygen mask.
+  // The longer it has been in, the more of its new receptors (orange, forked) it has.
+  var LAB_W = 50, LAB_H = 106, LAB_GAP = 4;
+  Draw.lab = function (canvas, tubes, slots, rounds, time) {
+    var W = slots * LAB_W + (slots - 1) * LAB_GAP, k = Math.min(3, (globalThis.devicePixelRatio || 1) * 1.5);
+    if (canvas.width !== Math.round(W * k) || canvas.height !== Math.round(LAB_H * k)) {
+      canvas.width = Math.round(W * k);
+      canvas.height = Math.round(LAB_H * k);
+      canvas.style.width = W + 'px';
+      canvas.style.height = LAB_H + 'px';
+    }
+    var ctx = canvas.getContext('2d'), U = CTD.TEXT.ui, i, q;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.clearRect(0, 0, W, LAB_H);
+    function glass(x0) {
+      ctx.beginPath();
+      ctx.moveTo(x0 + 7, 9);
+      ctx.lineTo(x0 + 7, 70);
+      ctx.arc(x0 + 25, 70, 18, Math.PI, 0, true);
+      ctx.lineTo(x0 + 43, 9);
+    }
+    for (i = 0; i < slots; i++) {
+      var tube = tubes[i], x0 = i * (LAB_W + LAB_GAP), cx = x0 + 25, seed = tube ? tube.id * 1.7 : i;
+      ctx.save();
+      if (!tube) ctx.globalAlpha = 0.45;
+      glass(x0);
+      ctx.closePath();
+      ctx.fillStyle = '#eef6fb';
+      ctx.fill();
+      if (tube) {
+        ctx.save();
+        glass(x0);
+        ctx.closePath();
+        ctx.clip();
+        // the medium, with a surface that rocks a little
+        ctx.beginPath();
+        ctx.moveTo(x0, 17 + Math.sin(time * 1.3 + seed) * 0.8);
+        ctx.quadraticCurveTo(cx, 15 + Math.cos(time * 1.7 + seed) * 1.2, x0 + LAB_W, 17 - Math.sin(time * 1.3 + seed) * 0.8);
+        ctx.lineTo(x0 + LAB_W, 92);
+        ctx.lineTo(x0, 92);
+        ctx.closePath();
+        ctx.fillStyle = '#ffb3c4';
+        ctx.fill();
+        // tumor antigens, drifting
+        for (q = 0; q < 5; q++) {
+          var A = CTD.ANTIGENS[q % 3 === 0 ? 'tumor' : q % 3 === 1 ? 'tumorB' : 'tumorC'];
+          var ax = cx + Math.sin(time * 0.5 + q * 2.3 + seed) * 12, ay = 26 + ((q * 13.7 + seed * 5 + time * (2 + q * 0.4)) % 56), ar = time * (0.8 + q * 0.2) + q;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(ar);
+          ctx.beginPath();
+          ctx.moveTo(0, -3); ctx.lineTo(2.6, 2); ctx.lineTo(-2.6, 2);
+          ctx.closePath();
+          ctx.fillStyle = A.color;
+          ctx.fill();
+          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = A.dark;
+          ctx.stroke();
+          ctx.restore();
+        }
+        // the cell, bobbing: asleep
+        var r = 12.5, cy = 54 + Math.sin(time * 1.1 + seed) * 1.6, cars = Math.max(1, Math.min(4, 1 + rounds - tube.rounds));
+        // its air line, from the stopper down to the mask
+        ctx.beginPath();
+        ctx.moveTo(cx + 6, 8);
+        ctx.bezierCurveTo(cx + 15, 24, cx + 16, cy - 2, cx + 5, cy + 5);
+        ctx.lineWidth = 3.4;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = '#d6dde6';
+        ctx.stroke();
+        stubs(ctx, cx, cy, r, 8, 0.2);
+        ctx.lineCap = 'round';
+        for (var pass = 0; pass < 2; pass++) {
+          ctx.beginPath();
+          for (q = 0; q < cars; q++) {
+            var a = 0.2 + ((q * 2 + 0.5) / 8) * TAU + Math.PI, c = Math.cos(a), sn = Math.sin(a), bx = cx + c * (r + 4), by = cy + sn * (r + 4);
+            ctx.moveTo(cx + c * r, cy + sn * r);
+            ctx.lineTo(bx, by);
+            ctx.moveTo(bx + Math.cos(a - 0.9) * 3, by + Math.sin(a - 0.9) * 3);
+            ctx.lineTo(bx, by);
+            ctx.lineTo(bx + Math.cos(a + 0.9) * 3, by + Math.sin(a + 0.9) * 3);
+          }
+          ctx.lineWidth = pass ? 1.7 : 3.6;
+          ctx.strokeStyle = pass ? '#ff8a2a' : INK;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        paint(ctx, COLORS.killerT, 2);
+        var saved = faceOverride;
+        faceOverride = null;
+        eyes(ctx, cx, cy, r, 0, 'sleep');
+        faceOverride = saved;
+        // the oxygen mask, over where its mouth is, with a strap to each side
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.95, cy + r * 0.22);
+        ctx.lineTo(cx - r * 0.4, cy + r * 0.36);
+        ctx.moveTo(cx + r * 0.95, cy + r * 0.22);
+        ctx.lineTo(cx + r * 0.4, cy + r * 0.36);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.3, cy + r * 0.12);
+        ctx.lineTo(cx + r * 0.3, cy + r * 0.12);
+        ctx.quadraticCurveTo(cx + r * 0.62, cy + r * 0.5, cx + r * 0.36, cy + r * 0.82);
+        ctx.lineTo(cx - r * 0.36, cy + r * 0.82);
+        ctx.quadraticCurveTo(cx - r * 0.62, cy + r * 0.5, cx - r * 0.3, cy + r * 0.12);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(232, 246, 255, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy + r * 0.5, r * 0.14, 0, TAU);
+        ctx.fillStyle = '#9fb3c8';
+        ctx.fill();
+        // bubbles, rising (most of them from the mask)
+        for (q = 0; q < 7; q++) {
+          var bp = (time * (0.22 + (q % 3) * 0.07) + q * 0.37 + seed) % 1;
+          var bxx = (q < 4 ? cx + r * 0.5 : x0 + 12 + ((q * 7.3 + seed * 3) % 26)) + Math.sin(time * 3 + q * 1.9) * 1.6;
+          var byy = (q < 4 ? cy + r * 0.4 : 86) - bp * ((q < 4 ? cy + r * 0.4 : 86) - 18), br = 1.2 + (q % 3) * 0.7 + bp;
+          ctx.beginPath();
+          ctx.arc(bxx, byy, br, 0, TAU);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.fill();
+          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // the glass, a shine down one side, and the stopper
+      ctx.beginPath();
+      ctx.moveTo(x0 + 11.5, 16);
+      ctx.lineTo(x0 + 11.5, 66);
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.stroke();
+      glass(x0);
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(x0 + 4, 2, 42, 8, 2.5);
+      paint(ctx, tube ? '#6c7a8c' : '#b9c2cc', 1.8);
+      ctx.restore();
+      ctx.font = 'bold 10px ' + CTD.FONT; // (its own canvas, in screen pixels: not scaled with the field's labels)
+      ctx.textAlign = 'center';
+      ctx.fillStyle = INK;
+      ctx.globalAlpha = tube ? 1 : 0.45;
+      ctx.fillText(!tube ? '-' : tube.rounds === 1 ? U.tubeWave : U.tubeWaves.replace('{n}', tube.rounds), cx, LAB_H - 3);
+      ctx.globalAlpha = 1;
+    }
   };
 
   // ---------------------------------------------------------------- map
@@ -2786,7 +3642,7 @@
       } else if (e.kind === 'ring') {
         ctx.globalAlpha = f;
         ctx.beginPath();
-        ctx.arc(e.x, e.y, e.r0 + (e.r1 - e.r0) * p, 0, TAU);
+        ctx.arc(e.x, e.y, Math.max(0, e.r0 + (e.r1 - e.r0) * Math.min(1, p)), 0, TAU); // (a ring may close in as well as spread)
         ctx.lineWidth = e.lw || 4;
         ctx.strokeStyle = e.color;
         ctx.stroke();
@@ -2843,6 +3699,36 @@
         ctx.lineCap = 'round';
         if (e.dash) ctx.setLineDash(e.dash);
         ctx.stroke();
+      } else if (e.kind === 'chemo') {
+        // chemotherapy: the whole field goes a sickly green, and drops fall through it
+        ctx.globalAlpha = Math.min(1, f * 2) * 0.22;
+        ctx.fillStyle = '#b6dc4a';
+        ctx.fillRect(0, 0, CTD.W, CTD.H);
+        ctx.globalAlpha = Math.min(1, f * 2.5);
+        ctx.fillStyle = '#c9ec5c';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.2;
+        for (j = 0; j < 26; j++) {
+          var cxx = (j * 97 + 31) % CTD.W, cyy = ((j * 61) % 200) - 120 + p * (CTD.H + 260) * (0.7 + (j % 5) * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(cxx, cyy - 8);
+          ctx.quadraticCurveTo(cxx + 5.5, cyy + 2, cxx, cyy + 6);
+          ctx.quadraticCurveTo(cxx - 5.5, cyy + 2, cxx, cyy - 8);
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else if (e.kind === 'atfield') {
+        // a CAR-T's field flaring as it lands: octagons spreading outward
+        ctx.lineJoin = 'round';
+        for (j = 0; j < 3; j++) {
+          var ap = Math.min(1, p * 1.3 + j * 0.18);
+          ctx.globalAlpha = Math.max(0, 1 - ap) * 0.9;
+          ctx.beginPath();
+          octagon(ctx, e.x, e.y, e.r * (0.3 + 1.5 * ap), 0);
+          ctx.lineWidth = 4 - j;
+          ctx.strokeStyle = j ? '#ffc56e' : '#ff8a1e';
+          ctx.stroke();
+        }
       } else if (e.kind === 'spell') {
         // (drawn by drawSpells, underneath the cells)
       } else if (e.kind === 'antibody') {
@@ -2976,7 +3862,7 @@
   function headroom(t) {
     var look = CTD.Towers.look(t), s = look.stage;
     return t.type === 'helperT' ? (s >= 2 ? 13 : 0) : t.type === 'killerT' ? (s >= 2 ? 7 : 0) : t.type === 'nk' ? (s >= 2 ? 2 : 0) :
-      t.type === 'dc' ? (s >= 3 ? 7 : 0) : t.type === 'macrophage' ? (look.support ? 14 : 0) : t.type === 'bcell' ? (s >= 3 ? 16 : 0) : 0;
+      t.type === 'dc' ? (s >= 3 ? 7 : 0) : t.type === 'macrophage' ? (look.support ? 14 : 0) : t.type === 'bcell' ? (s >= 3 ? 16 : 0) : t.type === 'cart' ? 12 : 0;
   }
 
   // The strongest signal a helper T-cell can give a macrophage (its last upgrade).
@@ -3017,8 +3903,45 @@
       if (a) o.cast = CTD.ANTIGENS[a].color;
     }
     if (t.type === 'eosinophil') o.busy = !!t.job;
+    if (t.type === 'cart') {
+      o.engaged = t.engaged;
+      o.hunt = !!t.prey;
+      o.walk = !!t.walking;
+      o.exhausted = t.exhausted;
+      // (its rail gun is held a little below its middle, and aims from there; it keeps
+      // pointing where it last aimed while it is put away)
+      if (t.gunAt) t.gunAng = Math.atan2(t.gunAt.y - t.y - t.r * GUN_Y, t.gunAt.x - t.x);
+      o.gunUp = t.gunUp;
+      o.gun = t.gunAng;
+      o.charge = t.charge;
+      // getting ready (t.wind, 0..1), the first time in a wave that it finds a tumor: up
+      // go its arms, its hands turn into chainsaws over its head, and down they come,
+      // pointing at the tumor: then it charges. (Later in the wave the saws just slide
+      // out as it sets about a cell.) They stay out until it stands down, when they
+      // fold away (drawing only: when it last took them out or put them away).
+      if (!!t.armed !== !!t.armedWas) { t.armedWas = !!t.armed; t.armedT = t.armed && t.windWas ? -9 : time; }
+      t.windWas = t.wind > 0;
+      o.dash = !t.exhausted && t.dash > 1 && !!t.walking;
+      if (t.wind > 0) {
+        o.raise = smooth(t.wind / 0.3);
+        o.saw = Math.max(0, Math.min(1, (t.wind - 0.34) / 0.36));
+        o.swing = smooth((t.wind - 0.8) / 0.2);
+        o.sawGleam = Math.max(0, 1 - Math.abs(t.wind - 0.72) / 0.1); // (a gleam on the saws as they lock)
+      } else if (t.armed) {
+        o.raise = o.swing = 1;
+        o.saw = Math.min(1, (time - t.armedT) / 0.22);
+      } else {
+        o.saw = 1 - Math.min(1, (time - (t.armedT === undefined ? -9 : t.armedT)) / 0.22);
+      }
+      // the lens: red from the moment it finds tumor (drawing only: when that was)
+      o.alert = !t.exhausted && (!!t.prey || !!t.gunAt || t.engaged);
+      if (o.alert && !t.alertWas) t.gleamT = time;
+      t.alertWas = o.alert;
+      o.gleam = o.alert ? 1 - (time - t.gleamT) / 0.9 : 0;
+    }
+    o.tam = t.tam;
     o.panic = !!t.stabbedBy;
-    o.woozy = !!t.sup;
+    o.woozy = (!!t.sup || t.engulfed) && !t.tam && t.type !== 'cart'; // (a turned macrophage is not dazed: it is on the tumor's side)
     return o;
   }
 
@@ -3145,7 +4068,15 @@
       ctx.closePath();
       paint(ctx, COLORS.eosinophil, 1.8);
     }
-    if (t.sup) {
+    if (t.type === 'cart' && (t.tired > 0.01 || t.exhausted)) {
+      // its stamina: how long it can go on inside the tumor's microenvironment
+      var left = Math.max(0, 1 - t.tired), sw = 34, sy = t.y - t.r - 15 - headroom(t) - (t.hp < t.maxHp ? 8 : 0);
+      ctx.fillStyle = INK;
+      ctx.fillRect(t.x - sw / 2 - 1, sy, sw + 2, 7);
+      ctx.fillStyle = t.exhausted ? (Math.sin(time * 6) > 0 ? '#e2574c' : '#5a2020') : left > 0.5 ? '#ffb347' : left > 0.25 ? '#ff8a2a' : (Math.sin(time * 14) > 0 ? '#ff4d4d' : '#ffb347');
+      ctx.fillRect(t.x - sw / 2, sy + 1, sw * (t.exhausted ? 1 : left), 5);
+    }
+    if (t.sup && !t.tam) {
       // suppressed by a plague cloud: a purple arrow pointing down
       var ax = t.x - t.r * 0.9, ay = t.y - t.r - 4 + Math.sin(time * 5 + t.id) * 2;
       ctx.beginPath();
@@ -3822,6 +4753,12 @@
     drawTunnels(ctx, g, time);
     drawWall(ctx, g, time, merged); // over the cut and the tunnels: each way into the vessel is exactly one missing wall cell
     drawClouds(ctx, g, time); // under the cells and invaders, so they stay readable
+    drawTumor(ctx, g, time);
+    // the fields of the CAR-Ts that are up and running
+    for (i = 0; i < g.towers.length; i++) {
+      t = g.towers[i];
+      if (t.type === 'cart' && !t.exhausted) drawField(ctx, t.x, t.y, t.s.field, time + t.id, !!g.tumor && t.near <= CTD.Tumor.reach(g));
+    }
     drawLinks(ctx, g, time);
     drawSpells(ctx);
 
@@ -3925,13 +4862,18 @@
         eo.ang = victim ? Math.atan2(victim.y - e.y, victim.x - e.x) : e.ang;
         eo.divide = e.def.divide && e.gen < e.def.divide.gens ? 1 - e.divT / e.def.divide.every : 0;
         eo.needle = victim;
+        eo.r = e.def.chunk ? e.radius : 0; // (a piece of tumor shrinks as it is worn down)
         Draw.enemy(ctx, e.type, e.x + Math.cos(e.ang) * ram, e.y + Math.sin(e.ang) * ram + (e.kind === 'virus' ? Math.sin(e.wobble) * 1.5 : 0), eo);
         if (rise < 1) ctx.globalAlpha = 1;
       }
     }
 
+    // (CAR-Ts last, after the tumor's label: they work right under it, and must not be hidden)
+    for (var layer = 0; layer < 2; layer++) {
+    if (layer === 1) drawTumorOver(ctx, g, time);
     for (i = 0; i < g.towers.length; i++) {
       t = g.towers[i];
+      if ((t.type === 'cart') !== (layer === 1)) continue;
       var st = CTD.Adaptive.status(g, t);
       var o = towerOpts(g, t, time);
       o.dim = st && st.state === 'naive';
@@ -3983,7 +4925,14 @@
         ctx.fillStyle = 'rgba(255, 96, 48, ' + (0.2 + 0.14 * beatK) + ')';
         ctx.fill();
       }
-      if (t.type === 'macrophage' && t.boost >= topBoost()) {
+      if (t.tam) {
+        // turned by the tumor: a sour purple glow
+        var sour = 0.5 + 0.5 * Math.sin(time * 5 + t.id);
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.r + 6 + sour * 2, 0, TAU);
+        ctx.fillStyle = 'rgba(122, 52, 170, ' + (0.26 + 0.12 * sour) + ')';
+        ctx.fill();
+      } else if (t.type === 'macrophage' && t.boost >= topBoost()) {
         // a macrophage spurred on by a helper T-cell with the strongest signal there is:
         // a red aura, slowly breathing
         var breath = 0.5 + 0.5 * Math.sin(time * 3.2 + t.id);
@@ -4009,7 +4958,20 @@
         ty = at.sy + Math.sin(o.aim) * 5;
       }
       Draw.tower(ctx, t.type, tx, ty, t.r, o);
+      if (t.engulfed) {
+        // the tumor has grown over it: it is under a purple film
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.r + 2, 0, TAU);
+        ctx.fillStyle = 'rgba(122, 52, 150, 0.45)';
+        ctx.fill();
+      }
+      if (t.engaged && time - (t.sparkT || 0) > 0.09) {
+        // a CAR-T at work: bits fly from the tumor cell under its saws
+        t.sparkT = time;
+        effects.push({ kind: 'pop', x: t.x + Math.cos(t.aim) * t.r * 1.5, y: t.y + Math.sin(t.aim) * t.r * 1.5, color: Math.random() < 0.5 ? '#ffd166' : '#c2343f', n: 3, spread: 16, size: 2.4, life: 0.28, max: 0.28 });
+      }
       drawTowerExtras(ctx, g, t, time);
+    }
     }
     for (i = 0; i < g.towers.length; i++) if (g.towers[i].lock) drawLock(ctx, g.towers[i], time);
     for (i = 0; i < g.shots.length; i++) drawGranule(ctx, g.shots[i], time);
@@ -4070,6 +5032,11 @@
       ctx.globalAlpha = ok ? 0.85 : 0.45;
       Draw.tower(ctx, placing, ui.hover.x, ui.hover.y, def.radius, { t: time });
       ctx.restore();
+      if (ok && placing === 'cart' && g.tumor && CTD.Tumor.carReach(g, ui.hover.x, ui.hover.y, def.stats.range) === 'no') {
+        ctx.font = font(13);
+        ctx.textAlign = 'center';
+        outlined(ctx, CTD.TEXT.ui.carAcross, ui.hover.x, Math.max(16, ui.hover.y - def.radius - 16), '#ffb347', 3.5);
+      }
       if (ok) {
         // show which partners this spot would connect to
         var ghost = { x: ui.hover.x, y: ui.hover.y };
@@ -4091,10 +5058,11 @@
 
     // clinic effects, and inflammation
     var inflamed = CTD.Injury.inflamed(g);
-    if (g.serumT > 0 || g.artT > 0 || g.abxT > 0 || inflamed) {
+    if (g.serumT > 0 || g.artT > 0 || g.abxT > 0 || inflamed || g.mets > 0) {
       ctx.font = font(14);
       ctx.textAlign = 'left';
       var yy = CTD.H - 12;
+      if (g.mets > 0) { outlined(ctx, CTD.TEXT.ui.metsInfo.replace('{n}', g.mets).replace('{d}', g.mets * CTD.RULES.metDot), 10, yy, '#f0a6d0', 4); yy -= 20 * textScale; }
       if (inflamed) { outlined(ctx, CTD.TEXT.ui.inflame.replace('{n}', Math.round(CTD.RULES.inflameSpeed * 100)), 10, yy, '#ffb38a', 4); yy -= 20 * textScale; }
       if (g.serumT > 0) { outlined(ctx, 'Antibody serum: ' + Math.ceil(g.serumT) + 's', 10, yy, '#ffe08a', 4); yy -= 20 * textScale; }
       if (g.artT > 0) { outlined(ctx, 'HIV medicine: ' + Math.ceil(g.artT) + 's', 10, yy, '#ff9fc0', 4); yy -= 20 * textScale; }

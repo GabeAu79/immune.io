@@ -78,6 +78,18 @@
     plug: function () { tone(260, 420, 0.08, 'sine', 0.08); tone(420, 620, 0.1, 'triangle', 0.06, 0.07); },
     wash: function () { tone(520, 160, 0.3, 'sine', 0.06); },
     seal: function () { [392, 523, 659, 784].forEach(function (f, i) { tone(f, 0, 0.18, 'triangle', 0.08, i * 0.1); }); },
+    // the cancer cutscene (see ui/cutscene.js)
+    thud: function () { tone(150, 60, 0.18, 'square', 0.07); },
+    uvRay: function () { tone(500, 2600, 0.8, 'sine', 0.05); tone(505, 2630, 0.8, 'triangle', 0.03, 0.03); },
+    zap: function () { tone(2400, 300, 0.22, 'sawtooth', 0.07); tone(180, 60, 0.3, 'square', 0.06, 0.03); },
+    mutate: function () { tone(700, 0, 0.05, 'square', 0.045); tone(420, 0, 0.05, 'square', 0.045, 0.07); tone(260, 180, 0.2, 'square', 0.05, 0.14); },
+    ominous: function () { tone(110, 82, 1.8, 'sawtooth', 0.07); tone(116.5, 87, 1.8, 'sawtooth', 0.05); tone(55, 41, 2.0, 'sine', 0.1); },
+    whoosh: function () { tone(900, 120, 0.9, 'sine', 0.05); tone(1400, 200, 0.7, 'triangle', 0.025, 0.05); },
+    // a CAR-T: its saws (played over and over while it attacks a tumor cell), and its power going off and on
+    engage: function () { tone(92 + Math.random() * 14, 78, 0.17, 'sawtooth', 0.035); tone(1500 + Math.random() * 500, 900, 0.1, 'square', 0.012); },
+    rev: function () { tone(70, 120, 0.4, 'sawtooth', 0.04); tone(110, 230, 0.35, 'sawtooth', 0.045, 0.42); tone(1200, 2200, 0.3, 'square', 0.012, 0.45); },
+    powerDown: function () { tone(520, 60, 0.9, 'sawtooth', 0.06); },
+    powerUp: function () { tone(110, 660, 0.45, 'sawtooth', 0.05); tone(660, 0, 0.12, 'triangle', 0.07, 0.45); tone(990, 0, 0.18, 'triangle', 0.07, 0.56); },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0, 0.22, 'triangle', 0.09, i * 0.14); }); }
   };
 

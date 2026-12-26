@@ -236,6 +236,7 @@
       t.shove = { x: t.x, y: t.y, t: CTD.RULES.cutShoveTime };
       t.x = best.x;
       t.y = best.y;
+      if (t.home) { t.home.x = best.x; t.home.y = best.y; t.prey = null; t.path = null; } // (a CAR-T: its post moves with it)
       // whatever it was in the middle of, it starts again from its new place
       CTD.Towers.release(t);
       t.eat = null;
@@ -273,6 +274,8 @@
     g.cut = made[0];
     g.stats.cuts = (g.stats.cuts || 0) + made.length;
     var shoved = shove(g);
+    // a tumor in the way is cut out, as far as the cut goes (a surgeon would do it on purpose)
+    CTD.Tumor.excise(g, function (cell) { return Injury.blocks(g, cell.x, cell.y, cell.radius * 0.5); }); // (the same test that keeps it from growing into the cut)
     made.forEach(function (c, i) {
       c.shoved = i ? 0 : shoved;
       g.events.push({ type: 'cut', x: c.x, y: c.y, cut: c, stretches: c.segs.length, shoved: c.shoved, of: made.length, first: i === 0 });

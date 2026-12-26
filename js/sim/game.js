@@ -16,6 +16,7 @@
       path: CTD.Path.build(CTD.MAP.points),
       wave: 0, // waves started so far
       inWave: false,
+      hold: false, sham: false, // developer mode: the wave cannot end by itself; this "wave" is not a real one (see Game.devHold)
       waveClock: 0,
       queue: [], // enemies still to spawn this wave: { t, type }
       hpMul: 1,
@@ -38,6 +39,11 @@
       wall: [], // the cells of the vessel wall (see sim/wall.js)
       cuts: [], // an injury: the cuts there are now (two in a double injury; see sim/injury.js)
       cut: null, // the first of them, or null
+      tumor: null, // cancer: the tumor there is now, or null (see sim/tumor.js)
+      mets: 0, // pieces of tumor that got through and settled: each costs Body Health every wave
+      metastasised: false, // a tumor has shed pieces at some point (chemotherapy is on offer)
+      lab: [], // killer T-cells being made into CAR-Ts: { levels, spent, rounds }
+      tumorRng: CTD.makeRng((opts.seed || 1) * 53 + 7), // its own dice: the waves stay the same
       sites: [], // where tunnels can start
       seen: {}, // enemy types that have appeared
       events: [], // drained by the page for effects, sounds and pop-ups
@@ -88,16 +94,18 @@
     if (x < r || y < r || x > CTD.W - r || y > CTD.H - r) return false;
     if (CTD.Path.nearest(g.path, x, y).dist < CTD.MAP.vesselHalfWidth + r - 2) return false;
     if (CTD.Injury.blocks(g, x, y, r)) return false; // nothing can stand on an open cut
+    if (CTD.Tumor.blocks(g, x, y, r)) return false; // ...or on a tumor
     for (var i = 0; i < g.towers.length; i++) {
       var t = g.towers[i];
       if (CTD.dist(x, y, t.x, t.y) < r + t.r + 2) return false;
+      if (t.home && CTD.dist(x, y, t.home.x, t.home.y) < r + t.r + 2) return false; // a CAR-T's post, while it is away
     }
     return true;
   };
 
   Game.place = function (g, type, x, y) {
     var def = CTD.TOWERS[type];
-    if (!Game.unlocked(g, type) || g.atp < def.cost || !Game.canPlace(g, type, x, y)) return null;
+    if (def.made || !Game.unlocked(g, type) || g.atp < def.cost || !Game.canPlace(g, type, x, y)) return null;
     g.atp -= def.cost;
     var t = CTD.Towers.create(g, type, x, y);
     g.towers.push(t);
@@ -124,6 +132,11 @@
   Game.devSpawn = function (g, type, count, hpMul) {
     var def = CTD.ENEMIES[type];
     if (!def) return 0;
+    if (def.fixed) { // a tumor cell: start a tumor, or make the one there is divide
+      var grown = 0;
+      for (var q = 0; q < count; q++) if (g.tumor ? CTD.Tumor.grow(g) : CTD.Tumor.start(g)) grown++;
+      return grown;
+    }
     if (def.wall) { // an infected wall cell: infect healthy ones, picked at random
       var ok = g.wall.filter(function (c) { return c.state === 'ok' && !c.cap && !c.hurt; });
       for (var n = 0; n < count && ok.length; n++) {
@@ -131,9 +144,38 @@
       }
       return n;
     }
-    var gap = def.radius * 2 + 4;
-    for (var i = 0; i < count; i++) CTD.Enemies.spawn(g, type, (count - 1 - i) * gap, { hpMul: hpMul || 1 });
+    var gap = def.radius * 2 + 4, from = def.chunk && g.tumor ? g.tumor.d : 0; // (a piece of tumor: from the tumor, if there is one)
+    for (var i = 0; i < count; i++) CTD.Enemies.spawn(g, type, from + (count - 1 - i) * gap, { hpMul: hpMul || 1 });
     return count;
+  };
+
+  // Developer mode: "in a wave", on or off, without starting one. On: everything acts
+  // as it does in a wave (cells hunt, the tumor divides, in-wave treatments can be
+  // bought) but no wave is counted, nothing spawns, and it does not end by itself; a
+  // wave already in progress is just kept from ending. Off: a sham wave stops, with no
+  // bonus and none of what the end of a wave brings; a real one ends when it is empty.
+  // (A real wave can be started over a sham one: it too is held until this is off.)
+  Game.devHold = function (g, on) {
+    on = !!on;
+    if (on === g.hold || g.over) return g.hold;
+    g.hold = on;
+    if (on && !g.inWave) {
+      g.inWave = true;
+      g.sham = true;
+      g.waveClock = 0;
+      g.queue = [];
+      // as at the start of a wave: the tumor may divide again, and a CAR-T that finds
+      // it gets ready afresh
+      if (g.tumor) { g.tumor.divs = 0; g.tumor.divT = CTD.RULES.tumorDivideFirst; }
+      g.towers.forEach(function (t) { if (t.type === 'cart') t.readyWave = -1; });
+    } else if (!on && g.sham) {
+      g.sham = false;
+      g.inWave = false;
+      g.serumT = 0;
+      g.artT = 0;
+      g.abxT = 0;
+    }
+    return g.hold;
   };
 
   // Developer mode: open a cut now (or two), whatever the wave.
@@ -244,7 +286,8 @@
   };
 
   Game.startWave = function (g) {
-    if (g.inWave || g.over) return false;
+    if ((g.inWave && !g.sham) || g.over) return false;
+    g.sham = false; // (a real wave takes over from a sham one)
     var spec = Game.nextWaveSpec(g);
     g.wave++;
     g.inWave = true;
@@ -256,6 +299,7 @@
     });
     g.queue.sort(function (a, b) { return a.t - b.t; });
     CTD.Wall.startWave(g);
+    CTD.Tumor.startWave(g, spec); // a tumor begins, or the one there is carries on
     // an injury: everything comes through a cut. (If no room for one can be found,
     // which should never happen, the same pathogens walk in at the entry instead.)
     if (spec.injury && !CTD.Injury.start(g, spec.injury === 2 ? 2 : 1)) {
@@ -279,6 +323,7 @@
     g.abxT = 0;
     for (var a in g.resist) g.resist[a] = Math.max(0, g.resist[a] - R.resistDecay);
     var mutated = CTD.Adaptive.mutateHiv(g);
+    CTD.Tumor.endWave(g);
     g.events.push({ type: 'waveEnd', wave: g.wave, bonus: bonus, hivMutated: mutated });
     if (g.mode === 'class' && g.wave === R.classWaves && !g.won) {
       g.won = true;
@@ -291,7 +336,7 @@
     var src = { kind: 'serum', tower: null };
     for (var i = 0, n = g.enemies.length; i < n; i++) {
       var e = g.enemies[i];
-      if (e.dead || e.kind === 'cell' || e.antigen === 'hiv') continue;
+      if (e.dead || e.kind === 'cell' || e.kind === 'tumor' || e.antigen === 'hiv') continue; // (donated antibodies know nothing of this tumor)
       e.tagT = Math.max(e.tagT, 0.5);
       CTD.Enemies.slow(e, 0.7, 0.5);
       CTD.Enemies.damage(g, e, 1.2 * g.hpMul * dt, src);
@@ -317,6 +362,7 @@
     }
 
     CTD.Towers.updateClouds(g, dt);
+    CTD.Tumor.update(g, dt);
     CTD.Adaptive.update(g, dt);
     CTD.Towers.update(g, dt);
     CTD.Towers.updateUnits(g, dt);
@@ -333,6 +379,6 @@
     g.enemies = g.enemies.filter(function (e) { return !e.dead; });
 
     // a wave with a cut in it cannot end until the cut is sealed
-    if (g.inWave && !g.queue.length && !alive && !CTD.Injury.pending(g) && !g.over) endWave(g);
+    if (g.inWave && !g.hold && !g.queue.length && !alive && !CTD.Injury.pending(g) && !g.over) endWave(g);
   };
 })();

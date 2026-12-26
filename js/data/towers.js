@@ -30,7 +30,7 @@
     artCooldown: 30,
     adaptiveUnlockWave: 4,
     artUnlockWave: 12,
-    classWaves: 24,
+    classWaves: 30,
 
     // --- bacteria
     bacteriaWave: 16, // Class mode: bacteria, and antibiotics, arrive from this wave
@@ -103,6 +103,70 @@
     inflameSpeed: 0.5,
     inflameRange: 150,
     cutFadeTime: 5, // seconds the scab takes to fade once the wave is over (nothing can be placed on it until then)
+
+    // --- cancer: a wall cell turns into a tumor (see sim/tumor.js). Which wave it is in
+    // Class mode after this one, and how rare it is afterwards, are in data/waves.js.
+    // The tumor's clock is wave time: it only grows, and can only be attacked, while a
+    // wave is running. Lists of four hold the value at stage 1, 2, 3 and 4.
+    cancerWave: 25, // Class mode: the wave a wall cell turns cancerous (CAR-T and chemotherapy arrive with it)
+    tumorWhere: [0.15, 0.7], // it starts somewhere in this part of the vessel's length
+    tumorStages: [1, 6, 12, 20], // the number of tumor cells at which each stage begins...
+    tumorDown: [0, 2, 7, 13], // ...and at which a tumor at that stage drops back to the one before
+    tumorMax: 34, // it never has more cells than this
+    tumorDivideFirst: 6, // seconds into a wave before the first division
+    tumorDivideEvery: [20, 14, 11, 10], // seconds from one division to the next
+    tumorDivideMax: 7, // most divisions in one wave, however long it lasts
+    tumorNewClone: 0.3, // from stage 2: chance that a new cell belongs to a later clone (its own antigen)
+    tumorLoseMhc: 0.25, // from stage 2: chance that a new cell has thrown away its MHC
+    tumorHpPow: 0.5,          // its cells' health grows with the wave's enemy health, but slower: to this power
+    tumorCure: 300, // ATP for destroying the whole tumor
+    // Finding it. Each time a tumor cell divides, every presenter (dendritic cell or
+    // macrophage) with that cell in range has this chance of picking up its antigen,
+    // times its sampling rate (dendritic cell) or half its samples per kill (macrophage).
+    tumorDetect: [0.04, 0.07, 0.07, 0.07],
+    tumorShed: 0.25, // the same when a tumor cell is killed...
+    tumorCarnage: 0.6, // ...and when a CAR-T kills it...
+    tumorCarnageRange: 1.6, // ...which presenters this many times further away can pick up too
+    // The microenvironment: immune cells within tumorField pixels of the tumor's edge
+    // work at `rate` of their speed, do `damage` of their damage, and handle antigen at
+    // `present` of their speed. From stage tumorEngulf, cells the tumor has grown over
+    // are shut down completely.
+    tumorField: [0, 70, 95, 120],
+    tumorSup: [null, { rate: 0.6, damage: 0.8, present: 0.6, tumor: true }, { rate: 0.4, damage: 0.65, present: 0.4, tumor: true }, { rate: 0.4, damage: 0.65, present: 0.4, tumor: true }],
+    tumorEngulf: 3,
+    nkVsTumor: 0.6, // an NK cell's damage to a tumor cell in the tumor (it prunes, it does not cure)
+    // Tumor-associated macrophages: the tumor turns macrophages inside its field, one
+    // every tamEvery seconds, up to tamMax. Each lunges at the nearest immune cell in
+    // its range, as it used to at invaders, and its bites take tamDps health per second
+    // on average. Freed by a CAR-T's field, it cannot be turned again for tamRest seconds.
+    tamMax: [0, 2, 5, 8],
+    tamEvery: 9,
+    tamDps: 7,
+    tamRest: 20,
+    // Metastasis (stage 4): metChunks pieces break off, metGap seconds apart, and
+    // travel down the vessel; again every metEvery waves for as long as it stays at
+    // stage 4. A piece that reaches the end costs up to metDamage Body Health (less
+    // the more it has been worn down), then settles: every piece that got through
+    // costs metDot Body Health at the start of every wave, until chemotherapy.
+    metChunks: 3,
+    metGap: 3,
+    metEvery: 2,
+    metDamage: 40,
+    metDot: 10,
+    // Chemotherapy: stops that damage, destroys pieces still in the vessel and takes
+    // the tumor back to chemoStage. It costs ATP, and Body Health too.
+    chemoCost: 250,
+    chemoHealth: 25,
+    chemoStage: 2,
+    // CAR-T: a killer T-cell is taken off the field (carCost), spends carRounds waves
+    // in a test tube, and can then be placed anywhere. No more than carTubes in the
+    // tubes at once.
+    carCost: 500, // (dear, as the real therapy is)
+    carRounds: 3,
+    carTubes: 3,
+    carRestart: 300, // ATP to restart an exhausted CAR-T
+    carClear: 18, // how far from the vessel's edge it keeps when it walks
+    carRecover: 3, // out of the tumor's field it gets its stamina back this many times slower than it lost it
 
     // --- Toxoplasma (an easter egg)
     toxoWave: 10, // Class mode: one may turn up from this wave (Freeplay: toxoWaveFreeplay)
@@ -250,8 +314,39 @@
         { key: 'range', costs: [60, 100, 160], mul: { range: [1.15, 1.3, 1.45] } },
         { key: 'damage', costs: [90, 150, 240], mul: { damage: [1.6, 2.4, 3.5] } },
         { key: 'probe', costs: [50, 90, 140], mul: { probeTime: [0.7, 0.5, 0.35] } },
-        { key: 'car', costs: [], locked: true }
+        // not an upgrade but a one-way door: the cell leaves the field to be made into a CAR-T
+        { key: 'car', costs: [], special: 'car' }
       ]
+    },
+    cart: {
+      // CAR-T: made from a killer T-cell (`made`: it is not in the shop). It stands where
+      // it is put until a tumor cell is within `range`, then walks to it through the
+      // tissue at `speed` pixels a second (it cannot cross the vessel or its wall) and
+      // attacks it: `damage` per second, whatever its antigen and with or without MHC.
+      // The first time in a wave that it finds a tumor it stops for `windup` seconds to
+      // get ready, then charges at up to `dashMax` times its speed: fast enough to make
+      // the pause up, so it arrives about when it would have at a walk.
+      // A piece of tumor in the vessel it shoots from where it stands, with the rail gun
+      // it had as a killer T-cell: `deploy` seconds to bring the gun down, then a shot
+      // every `shotTime` seconds worth `gun` seconds of its damage. A tumor it cannot walk
+      // to (the vessel is between them) it shoots as well, each shot worth `gunTumor`
+      // seconds of its damage: about a third of what it does at close quarters.
+      // (The upgrade keys are plain labels; what each stands for is in data/text.js.)
+      //   field   : cells within this many pixels of it are safe from the tumor's
+      //             microenvironment, and tumor-associated macrophages turn back
+      //   resist  : how much of the microenvironment's slowing it shrugs off (0..1)
+      //   stamina : seconds it can spend inside the microenvironment before it is
+      //             exhausted and stops (RULES.carRestart ATP starts it again)
+      // `carry`: which of its upgrades starts at the level each killer T upgrade had.
+      arm: 'adaptive', cost: 0, radius: 16, made: true,
+      stats: { range: 170, damage: 110, speed: 34, field: 58, resist: 0.3, stamina: 30, deploy: 0.5, shotTime: 2, gun: 3, gunTumor: 0.7, windup: 1.1, dashMax: 3 },
+      upgrades: [
+        { key: 'damage', costs: [110, 180, 280], mul: { damage: [1.6, 2.4, 3.5] } },
+        { key: 'resist', costs: [90, 150, 230], set: { resist: [0.5, 0.7, 0.85] }, mul: { stamina: [1.4, 1.9, 2.6] } },
+        { key: 'field', costs: [100, 160, 250], mul: { field: [1.3, 1.65, 2.1] } },
+        { key: 'speed', costs: [70, 120, 190], mul: { speed: [1.35, 1.75, 2.3] } }
+      ],
+      carry: { damage: 'damage', probe: 'resist', range: 'field', aim: 'speed' }
     }
   };
 })();

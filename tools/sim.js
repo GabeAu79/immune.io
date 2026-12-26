@@ -10,7 +10,7 @@ const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 ['js/util.js', 'js/data/enemies.js', 'js/data/towers.js', 'js/data/waves.js', 'js/data/text.js',
-  'js/sim/path.js', 'js/sim/tunnels.js', 'js/sim/wall.js', 'js/sim/injury.js', 'js/sim/enemies.js', 'js/sim/towers.js', 'js/sim/adaptive.js', 'js/sim/game.js'
+  'js/sim/path.js', 'js/sim/tunnels.js', 'js/sim/wall.js', 'js/sim/injury.js', 'js/sim/tumor.js', 'js/sim/enemies.js', 'js/sim/towers.js', 'js/sim/adaptive.js', 'js/sim/game.js'
 ].forEach((f) => vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f }));
 const CTD = globalThis.CTD;
 const { Game, Path, Enemies } = CTD;
@@ -222,6 +222,7 @@ function fightBacteria(opts) {
   opts = opts || {};
   return function (g, bot) {
     useArtWhenNeeded(g);
+    if (!opts.noTumor) fightTumor(g, bot, opts);
     if (!opts.noMast && g.time - (bot.mastT || 0) > 3) {
       // ...ideally where an eosinophil can reach it, so the mark is not wasted
       const worm = g.enemies.find((e) => !e.dead && e.kind === 'parasite' && !e.marked);
@@ -244,6 +245,58 @@ function fightBacteria(opts) {
       if (s && Game.place(g, 'neutrophil', s.x, s.y)) bot.netT = g.time;
     }
   };
+}
+
+// What a student does about a tumor, having read the cards: puts presenters, a helper
+// and killer T-cells beside it (so it can be found, and then shot), sends a killer
+// T-cell to the lab at once and puts the CAR-T that comes back right next to the
+// tumor, restarts it when it is exhausted, and takes chemotherapy if it has spread.
+//   opts.noCar: never makes a CAR-T    opts.noCells: places nothing beside the tumor
+function spotByTumor(g, type, dist) {
+  const tm = g.tumor;
+  for (let r = dist; r < dist + 90; r += 5) {
+    for (let k = 0; k < 28; k++) {
+      const a = (k / 28) * Math.PI * 2 + r, x = tm.x + Math.cos(a) * r, y = tm.y + Math.sin(a) * r;
+      if (CTD.Tumor.edge(g, x, y) < dist - 14) continue;
+      if (!Game.canPlace(g, type, x, y)) continue;
+      if (type === 'cart' && CTD.Tumor.carReach(g, x, y, CTD.TOWERS.cart.stats.range) !== 'yes') continue; // (it cannot cross the vessel)
+      return { x, y };
+    }
+  }
+  return null;
+}
+const TUMOR_SQUAD = ['dc', 'helperT', 'killerT', 'dc', 'killerT', 'nk', 'bcell'];
+function fightTumor(g, bot, opts) {
+  opts = opts || {};
+  const tm = g.tumor, T = CTD.Tumor, R = CTD.RULES;
+  if (g.mets > 0 && T.canChemo(g) && g.health > R.chemoHealth + 15) T.chemo(g);
+  g.towers.forEach((t) => {
+    if (t.type !== 'cart') return;
+    if (t.exhausted && T.canRestart(g, t)) T.restart(g, t);
+    // spare ATP goes into it: the PD-1 decoy first, then costimulation
+    [1, 0, 2].forEach((track) => { const c = CTD.Towers.upgradeCost(t, track); if (c !== null && g.atp >= c + 400) Game.upgrade(g, t, track); });
+  });
+  if (!tm) { bot.squad = 0; bot.tumorId = 0; return; }
+  if (bot.tumorId !== tm.id) { bot.tumorId = tm.id; bot.squad = 0; bot.sent = false; }
+  if (!opts.noCar) {
+    if (!bot.sent && T.carUnlocked(g) && g.atp >= R.carCost) {
+      // the best-upgraded killer T-cell goes to the lab
+      const ks = g.towers.filter((t) => t.type === 'killerT' && !t.dead).sort((a, b) => b.spent - a.spent);
+      if (ks.length && T.makeCar(g, ks[0])) bot.sent = true;
+    }
+    const ready = T.ready(g)[0];
+    if (ready) {
+      const s = spotByTumor(g, 'cart', 34);
+      if (s) T.placeCar(g, ready, s.x, s.y);
+    }
+  }
+  if (!opts.noCells && g.time - (bot.squadT || 0) > 1.5) {
+    const type = TUMOR_SQUAD[bot.squad || 0];
+    if (type && Game.unlocked(g, type) && g.atp >= CTD.TOWERS[type].cost + 150) {
+      const s = spotByTumor(g, type, type === 'dc' || type === 'helperT' ? 46 : 60);
+      if (s && Game.place(g, type, s.x, s.y)) { bot.squad = (bot.squad || 0) + 1; bot.squadT = g.time; }
+    }
+  }
 }
 
 // The bot reaches for HIV medicine when a helper T-cell is in trouble, as a student would.
@@ -1257,8 +1310,31 @@ console.log('\nDeveloper mode');
     CTD.TOWER_ORDER.every((t) => Game.unlocked(g, t)) && Game.artUnlocked(g));
   const types = Object.keys(CTD.ENEMIES);
   types.forEach((t) => Game.devSpawn(g, t, 2, 3));
+  {
+    // "in a wave", on and off, without starting one
+    const h = Game.create({ mode: 'class', seed: 5 });
+    const atp0 = h.atp;
+    let evs = 0;
+    Game.devHold(h, true);
+    for (let i = 0; i < 600; i++) { Game.step(h, DT); h.events.forEach((e) => { if (e.type === 'waveStart' || e.type === 'waveEnd') evs++; }); h.events.length = 0; }
+    check('developer mode: "in wave" on puts the game in a wave without starting one, and it does not end (wave ' + h.wave + ', nothing spawned)',
+      h.inWave && h.sham && h.wave === 0 && h.enemies.length === 0 && evs === 0);
+    Game.devHold(h, false);
+    check('...off: it stops, with no bonus and no wave counted', !h.inWave && !h.sham && h.wave === 0 && h.atp === atp0);
+    Game.devHold(h, true);
+    const started = Game.startWave(h);
+    let ended = false;
+    h.events.length = 0;
+    h.queue = [];
+    for (let i = 0; i < 300; i++) { Game.step(h, DT); h.events.forEach((e) => { if (e.type === 'waveEnd') ended = true; }); h.events.length = 0; }
+    const heldOpen = h.inWave && !ended;
+    Game.devHold(h, false);
+    for (let i = 0; i < 5; i++) { Game.step(h, DT); h.events.forEach((e) => { if (e.type === 'waveEnd') ended = true; }); h.events.length = 0; }
+    check('...a real wave can be started over it and is kept from ending until it is off; then it ends as usual', started && h.wave === 1 && heldOpen && ended && !h.inWave && h.atp > atp0);
+  }
+  // (a tumor cell is not an invader in the vessel: asking for two starts a tumor and makes it divide once)
   check('it can spawn every enemy type (' + types.length + ' types), at a chosen strength',
-    g.enemies.length === types.length * 2 && g.enemies.every((e) => e.maxHp === e.def.hp * 3));
+    g.enemies.length === (types.length - 1) * 2 && g.enemies.every((e) => e.maxHp === e.def.hp * 3) && !!g.tumor && g.tumor.cells.length === 2);
   for (let i = 0; i < 120; i++) { Game.step(g, DT); g.events.length = 0; }
   check('spawned enemies move down the vessel outside a wave', g.enemies.some((e) => e.d > 50));
 })();
@@ -1499,7 +1575,7 @@ console.log('\nToxoplasma');
     games++;
   }
   check('in Class mode about ' + (total / games).toFixed(1) + ' turn up per game (never before wave ' + R.toxoWave + ', never two in a wave, at most ' + most + ')',
-    early === 0 && tooMany === 0 && most <= R.toxoMax && total / games > 0.8 && total / games < 2.5);
+    early === 0 && tooMany === 0 && most <= R.toxoMax && total / games > 0.8 && total / games < R.toxoMax);
 })();
 
 console.log('\nInjury: the cut');
@@ -1889,6 +1965,567 @@ console.log('\nInjury: the cut');
     CTD.TOWERS.macrophage.forms = saved;
     return same && full !== before && m.r === plain.r;
   })());
+})();
+
+// ---------------------------------------------------------------- cancer
+console.log('\nCancer');
+(function () {
+  const R = CTD.RULES, T = CTD.Tumor, CL = T.CLONES;
+  // a game held open in a late wave, with a tumor of `cells` cells
+  function tumorGame(seed, cells) {
+    const g = bare(seed);
+    g.wave = R.cancerWave;
+    g.hpMul = 3.65;
+    T.start(g);
+    while (g.tumor.cells.length < (cells || 1)) T.grow(g);
+    g.events.length = 0;
+    return g;
+  }
+  // a free spot about `dist` from the tumor's edge (k: start looking from a different side)
+  function near(g, type, dist, k) {
+    const tm = g.tumor;
+    for (let r = 16; r < 360; r += 4) {
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2 + (k || 0) * 0.9, x = tm.x + Math.cos(a) * r, y = tm.y + Math.sin(a) * r, e = T.edge(g, x, y);
+        if (e >= dist && e < dist + 60 && Game.canPlace(g, type === 'cart' ? 'macrophage' : type, x, y) && (type !== 'cart' || T.carReach(g, x, y, CTD.TOWERS.cart.stats.range) !== 'no')) {
+          const t = put(g, type, x, y);
+          if (type === 'cart') t.home = { x, y };
+          return t;
+        }
+      }
+    }
+    throw new Error('no spot near the tumor for ' + type);
+  }
+  const knowAll = (t, field) => CL.forEach((a) => { t[field][a] = true; });
+  const wave = (g, seconds, each) => { if (g.tumor) { g.tumor.divs = 0; g.tumor.divT = R.tumorDivideFirst; } run(g, seconds, each); };
+  const totalHp = (g) => g.tumor.cells.reduce((a, c) => a + c.hp, 0);
+
+  // --- when it starts
+  const spec = CTD.Waves.get('class', R.cancerWave, 7);
+  check('Class wave ' + R.cancerWave + ' is the cancer wave, and no earlier scripted wave is', spec.cancer === true &&
+    Array.from({ length: R.cancerWave - 1 }, (_, n) => CTD.Waves.get('class', n + 1, 7)).every((w) => !w.cancer));
+  (function () {
+    const g = Game.create({ mode: 'class', seed: 7 });
+    g.wave = R.cancerWave - 1;
+    Game.startWave(g);
+    const ev = g.events.find((e) => e.type === 'cancer');
+    const c = g.tumor && g.tumor.wallCell;
+    check('starting it turns one healthy wall cell cancerous (the event says where, and that it is the first)',
+      !!g.tumor && g.tumor.cells.length === 1 && g.tumor.stage === 1 && !!ev && ev.first === true && ev.x === g.tumor.x && c.state === 'tumor' && !c.cap);
+    check('there is only ever one tumor at a time', T.start(g) === null);
+    check('nothing can be placed on a tumor cell', !Game.canPlace(g, 'macrophage', g.tumor.x, g.tumor.y));
+  })();
+  (function () {
+    const A = CTD.Waves.AFTER, last = CTD.Waves.CLASS.length;
+    let n = 0, hits = 0, early = 0, withCut = 0, classEarly = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      for (let w = 1; w <= 60; w++) {
+        const f = CTD.Waves.get('freeplay', w, seed);
+        if (f.cancer && w < A.cancerFreeplay) early++;
+        if (f.cancer && f.injury) withCut++;
+        if (w >= A.cancerFreeplay && !f.injury) { n++; if (f.cancer) hits++; }
+        if (w > last && w < last + 2 && CTD.Waves.get('class', w, seed).cancer) classEarly++;
+      }
+    }
+    check('in generated waves a tumor starts in ' + ((hits / n) * 100).toFixed(1) + '% of ordinary waves (set to ' + A.cancer * 100 + '%), never before Freeplay wave ' + A.cancerFreeplay +
+      ', never on an injury wave, and not straight after the Class script', Math.abs(hits / n - A.cancer) < 0.012 && !early && !withCut && !classEarly);
+  })();
+
+  // --- it grows, in stages, and only during a wave
+  (function () {
+    const g = tumorGame(3, 1);
+    g.inWave = false;
+    run(g, 60);
+    const idle = g.tumor.cells.length;
+    g.inWave = true;
+    wave(g, 60);
+    const one = g.tumor.cells.length;
+    check('it does not grow between waves (' + idle + ' cell after a minute), and grows during one (' + one + ' cells after a minute-long wave)', idle === 1 && one > 1 && one <= 1 + R.tumorDivideMax);
+    wave(g, 600);
+    check('at most ' + R.tumorDivideMax + ' divisions in one wave, however long it lasts', g.tumor.cells.length === one + R.tumorDivideMax);
+    const g2 = tumorGame(4, 1), seen = [];
+    while (g2.tumor.cells.length < R.tumorStages[3]) { T.grow(g2); seen[g2.tumor.cells.length] = g2.tumor.stage; }
+    check('stages follow its size: stage 2 at ' + R.tumorStages[1] + ' cells, 3 at ' + R.tumorStages[2] + ', 4 at ' + R.tumorStages[3],
+      seen[R.tumorStages[1] - 1] === 1 && seen[R.tumorStages[1]] === 2 && seen[R.tumorStages[2] - 1] === 2 && seen[R.tumorStages[2]] === 3 &&
+      seen[R.tumorStages[3] - 1] === 3 && seen[R.tumorStages[3]] === 4);
+    check('every cell is in the tissue, none in the vessel', g2.tumor.cells.every((c) => c.root || Path.nearest(g2.path, c.x, c.y).dist >= CTD.MAP.vesselHalfWidth));
+    const g3 = tumorGame(5, R.tumorStages[1] - 1);
+    check('stage 1 is one clone, every cell with its MHC', g3.tumor.cells.every((c) => c.clone === 0 && c.mhc));
+    while (g3.tumor.cells.length < R.tumorStages[3]) T.grow(g3);
+    const clones = [0, 1, 2].map((k) => g3.tumor.cells.filter((c) => c.clone === k).length), bald = g3.tumor.cells.filter((c) => !c.mhc).length;
+    check('from stage 2 it is a mixture: clones ' + clones.join('/') + ', ' + bald + ' of ' + g3.tumor.cells.length + ' cells without MHC (the root keeps its own)',
+      clones.every((n) => n > 0) && bald > 0 && bald < g3.tumor.cells.length && g3.tumor.cells[0].root && g3.tumor.cells[0].mhc);
+  })();
+
+  // --- stage 1: nothing innate touches it
+  (function () {
+    const g = tumorGame(6, 4);
+    ['macrophage', 'nk', 'eosinophil', 'mast', 'nk', 'macrophage'].forEach((type, i) => near(g, type, 20, i));
+    const ne = near(g, 'neutrophil', 20, 6), before = totalHp(g);
+    let found = 0;
+    g.tumorRng = () => 0.999; // (no lucky finds in this one)
+    wave(g, 40, (evs) => evs.forEach((e) => { if (e.type === 'tumorFound') found++; }));
+    check('stage 1: macrophages, NK cells, a neutrophil, a mast cell and an eosinophil beside it do it no harm',
+      g.tumor.cells.slice(0, 4).every((c) => c.hp === c.maxHp) && totalHp(g) >= before && !(g.stats.tumorKills > 0) && !found);
+    const k = near(g, 'killerT', 30, 0), h = near(g, 'helperT', 30, 1);
+    h.active.common = true;
+    k.learned.common = true;
+    let noMatch = 0;
+    wave(g, 20, (evs) => evs.forEach((e) => { if (e.type === 'noMatch') noMatch++; }));
+    check('a killer T-cell trained on something else reads its MHC, finds no match (' + noMatch + ' times), and leaves it alone', noMatch > 0 && !(g.stats.tumorKills > 0));
+  })();
+
+  // --- detection
+  (function () {
+    // how often is the tumor found during stage 1 (its first divisions), with n dendritic cells beside it?
+    function findRate(n, type, levels) {
+      let hits = 0;
+      const trials = 60;
+      for (let seed = 1; seed <= trials; seed++) {
+        const g = tumorGame(seed, 1);
+        for (let i = 0; i < n; i++) { const t = near(g, type, 24, i); if (levels) level(t, levels[0], levels[1]); }
+        while (g.tumor.cells.length < R.tumorStages[1] - 1) T.grow(g);
+        if (g.towers.some((t) => CTD.Adaptive.presents(t, 'tumor'))) hits++;
+      }
+      return hits / trials;
+    }
+    const none = findRate(0, 'dc'), one = findRate(1, 'dc'), six = findRate(6, 'dc'), macs = findRate(6, 'macrophage');
+    check('nothing samples it: with no presenter beside it, it is never found', none === 0);
+    check('each division is a small chance for each presenter in range: found during stage 1 in ' + Math.round(one * 100) + '% of games with one dendritic cell, ' +
+      Math.round(six * 100) + '% with six, ' + Math.round(macs * 100) + '% with six macrophages', one > 0.03 && one < 0.35 && six > one + 0.2 && six < 0.9 && macs > 0 && macs < six);
+    const up = findRate(1, 'dc', [CTD.TOWERS.dc.upgrades.findIndex((u) => u.key === 'present'), 3]);
+    check('a dendritic cell upgraded to sample faster finds it more often (' + Math.round(up * 100) + '%)', up > one);
+    // out of range: never
+    let far = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const g = tumorGame(seed, 1), d = near(g, 'dc', 300, 0);
+      while (g.tumor.cells.length < R.tumorStages[2]) T.grow(g);
+      if (T.edge(g, d.x, d.y) <= CTD.Towers.range(d)) throw new Error('the tumor grew into range');
+      if (CTD.Adaptive.presents(d, 'tumor') || CTD.Adaptive.presents(d, 'tumorB')) far++;
+    }
+    check('a dendritic cell with the tumor out of its range never finds it', far === 0);
+    check('stages 2 and 3 are easier to detect, cell for cell (' + R.tumorDetect.slice(0, 3).join(', ') + ' a division)', R.tumorDetect[1] > R.tumorDetect[0] && R.tumorDetect[2] >= R.tumorDetect[1]);
+    // once a presenter has it, the usual chain does the rest
+    const g = tumorGame(9, 3), d = near(g, 'dc', 24, 0), h = near(g, 'helperT', 30, 1), k = near(g, 'killerT', 30, 2);
+    g.tumorRng = () => 0.999;
+    d.samples.tumor = R.sampleThreshold;
+    let cured = -1;
+    for (let w = 0; w < 3 && cured < 0; w++) wave(g, 60, (evs, t) => evs.forEach((e) => { if (e.type === 'tumorCured' && cured < 0) cured = w * 60 + t; }));
+    check('found at stage 1, the chain trains a killer T-cell and it destroys the tumor (' + cured.toFixed(0) + ' s), which pays ' + R.tumorCure + ' ATP',
+      cured > 0 && !g.tumor && h.active.tumor === true && k.learned.tumor === true && g.stats.tumorsCured === 1);
+    check('the wall cell it started in heals over', g.wall.some((c) => c.state === 'tumor') === false);
+  })();
+
+  // --- killer T-cells and MHC, NK cells and "missing self"
+  (function () {
+    const g = tumorGame(12, 10);
+    g.tumorRng = () => 0.999;
+    const bald = g.tumor.cells.filter((c) => !c.mhc), root = g.tumor.cells[0];
+    const k = near(g, 'killerT', 24, 0), k2 = near(g, 'killerT', 24, 1), h = near(g, 'helperT', 24, 2);
+    knowAll(h, 'active'); knowAll(k, 'learned'); knowAll(k2, 'learned');
+    let noMhc = 0;
+    g.tumor.divs = 99; // (hold it still)
+    run(g, 90, (evs) => evs.forEach((e) => { if (e.type === 'noMhc') noMhc++; }));
+    check('trained killer T-cells destroy the cells that show MHC, and cannot read the ' + bald.length + ' that threw it away ("no MHC" ' + noMhc + ' times): those are untouched',
+      bald.length > 0 && noMhc > 0 && g.tumor && g.tumor.cells.length === bald.length && g.tumor.cells.every((c) => !c.mhc && c.hp === c.maxHp));
+    // NK cells take over from there
+    const nk = near(g, 'nk', 20, 0);
+    near(g, 'nk', 20, 1);
+    let cured = false;
+    run(g, 240, (evs) => evs.forEach((e) => { if (e.type === 'tumorCured') cured = true; }));
+    check('NK cells attack exactly those ("missing self"); with the root gone too, they finish it', cured && nk.kills > 0);
+  })();
+  (function () {
+    const g = tumorGame(12, 10);
+    g.tumorRng = () => 0.999;
+    g.tumor.divs = 99;
+    const root = g.tumor.cells[0], withMhc = g.tumor.cells.filter((c) => c.mhc && !c.root), bald = g.tumor.cells.filter((c) => !c.mhc);
+    for (let i = 0; i < 6; i++) { const n = near(g, 'nk', 20, i); CTD.TOWERS.nk.upgrades.forEach((u, j) => level(n, j, u.costs.length)); }
+    run(g, 120);
+    check('six fully upgraded NK cells on their own: every cell without MHC is gone, every cell with MHC is untouched, and the tumor lives',
+      bald.every((c) => c.dead) && withMhc.every((c) => !c.dead && c.hp === c.maxHp) && root.hp === root.maxHp && !!g.tumor);
+    // antibodies give them the rest, but never the root
+    const b = near(g, 'bcell', 40, 0), h = near(g, 'helperT', 40, 1);
+    knowAll(h, 'active'); knowAll(b, 'learned');
+    run(g, 180);
+    check('a B cell that knows the clones tags them with antibodies, and the NK cells kill what is tagged, but never the root: the tumor is held to ' + g.tumor.cells.length + ' cell, not cured',
+      !!g.tumor && withMhc.every((c) => c.dead) && !root.dead && g.tumor.cells.length === 1);
+    wave(g, 60); wave(g, 60);
+    check('...and held there, wave after wave (' + g.tumor.cells.length + ' cells two waves later)', !!g.tumor && g.tumor.cells.length <= 3 && g.tumor.stage === 1);
+    // NK damage against a tumor cell is reduced
+    const g2 = tumorGame(12, 10), c = g2.tumor.cells.find((x) => !x.mhc), n2 = near(g2, 'nk', 20, 0);
+    CTD.Enemies.damage(g2, c, 100, { kind: 'cyto', tower: n2 });
+    const took = c.maxHp - c.hp;
+    check('an NK granule does ' + R.nkVsTumor * 100 + '% of its damage to a tumor cell, and its full damage to a piece loose in the vessel', Math.abs(took - 100 * R.nkVsTumor) < 1e-6 && (function () {
+      const e = Enemies.spawn(g2, 'chunk', 300, { hpMul: 1 });
+      CTD.Enemies.damage(g2, e, 100, { kind: 'cyto', tower: n2 });
+      return Math.abs(e.maxHp - e.hp - 100) < 1e-6;
+    })());
+  })();
+
+  // --- the microenvironment
+  (function () {
+    const g = tumorGame(14, 3);
+    const inside = near(g, 'nk', 20, 0), outside = near(g, 'nk', R.tumorField[2] + 40, 0);
+    run(g, 0.5);
+    check('stage 1 has no microenvironment', !inside.sup && !outside.sup);
+    while (g.tumor.stage < 2) T.grow(g);
+    run(g, 0.5);
+    check('stage 2: cells within ' + R.tumorField[1] + ' px of it work at ' + R.tumorSup[1].rate * 100 + '% speed and do ' + R.tumorSup[1].damage * 100 + '% damage; cells further off are unaffected',
+      !!inside.sup && inside.sup.tumor && inside.sup.rate === R.tumorSup[1].rate && !outside.sup);
+    while (g.tumor.stage < 3) T.grow(g);
+    run(g, 0.5);
+    check('stage 3: the field is wider and stronger (' + R.tumorField[2] + ' px, ' + R.tumorSup[2].rate * 100 + '% speed)', R.tumorField[2] > R.tumorField[1] && R.tumorSup[2].rate < R.tumorSup[1].rate && inside.sup.rate === R.tumorSup[2].rate);
+    // swallowed up
+    const c = g.tumor.cells[g.tumor.cells.length - 1], eaten = put(g, 'nk', c.x + 2, c.y), bald = Enemies.spawn(g, 'cell_common', Path.nearest(g.path, c.x, c.y).d, { hpMul: 50 });
+    let shots = 0;
+    g.tumor.divs = 99;
+    run(g, 6, (evs) => evs.forEach((e) => { if (e.type === 'granules' && Math.abs(e.x - eaten.x) < 1) shots++; }));
+    check('stage 3: a cell the tumor has grown over is shut down completely (it fired ' + shots + ' times at an infected cell beside it)', eaten.engulfed === true && shots === 0);
+    const car = put(g, 'cart', eaten.x + 20, eaten.y);
+    car.home = { x: car.x, y: car.y };
+    car.exhausted = false;
+    run(g, 0.2);
+    const shielded = eaten.shield && !eaten.engulfed && !eaten.sup;
+    shots = 0;
+    run(g, 5, (evs) => evs.forEach((e) => { if (e.type === 'granules' && Math.abs(e.x - eaten.x) < 1) shots++; }));
+    check('...until a CAR-T\'s field covers it: then it is neither swallowed nor suppressed, and it fights again (' + shots + ' volleys)', shielded && shots > 0);
+  })();
+
+  // --- every tumor has to be learned by itself
+  (function () {
+    const g = tumorGame(21, 8);
+    const h = near(g, 'helperT', 30, 0), k = near(g, 'killerT', 30, 1), b = near(g, 'bcell', 30, 2), d = near(g, 'dc', 30, 3);
+    knowAll(h, 'active'); knowAll(k, 'learned'); knowAll(b, 'learned');
+    CL.forEach((a) => { d.samples[a] = R.sampleThreshold; g.stats.learned[a] = true; });
+    h.active.common = true; k.learned.common = true; d.samples.common = R.sampleThreshold; g.stats.learned.common = true;
+    // only clone A is known to this one
+    const k2 = near(g, 'killerT', 30, 4);
+    k2.learned[CL[0]] = true;
+    const other = g.tumor.cells.find((c) => c.clone > 0 && c.mhc), same = g.tumor.cells.find((c) => c.clone === 0 && c.mhc);
+    check('within a tumor each clone is learned by itself: a killer T-cell trained on clone A knows nothing of clone B',
+      !!other && !!same && CTD.Towers.knows(g, k2, same.antigen) && !CTD.Towers.knows(g, k2, other.antigen));
+    g.tumor.cells.forEach((c) => { c.dead = true; });
+    run(g, 0.2);
+    const kept = !g.tumor && CL.every((a) => k.learned[a] && h.active[a]);
+    g.events.length = 0;
+    const next = T.start(g), ev = g.events.find((e) => e.type === 'cancer');
+    const blank = (t) => CL.every((a) => !t.samples[a] && !t.active[a] && !t.learned[a] && !t.prime[a] && !t.learn[a]);
+    check('a second tumor is new to every cell: nothing learned from the first works on it, and its antigens count as not found',
+      kept && !!next && !!ev && ev.forgot && !ev.first && [h, k, b, d, k2].every(blank) && CL.every((a) => !g.stats.learned[a]) && !CTD.Adaptive.presents(d, CL[0]));
+    check('what they know of everything else is untouched', h.active.common && k.learned.common && CTD.Adaptive.presents(d, 'common') && g.stats.learned.common);
+    while (g.tumor.cells.length < 4) T.grow(g);
+    g.tumorRng = () => 0.999;
+    g.tumor.divs = 99;
+    const hp0 = totalHp(g);
+    run(g, 20);
+    check('so a killer T-cell trained on the first tumor does the second no harm', totalHp(g) === hp0);
+  })();
+
+  // --- an injury across the tumor: the cut takes out what is in its way
+  (function () {
+    let cuts = 0, crossed = 0, clean = 0, counted = 0, grows = 0, example = '';
+    for (let seed = 1; seed <= 80; seed++) {
+      const g = tumorGame(seed, 14), n0 = g.tumor.cells.length;
+      if (!CTD.Injury.start(g, 1)) continue;
+      cuts++;
+      const ev = g.events.find((e) => e.type === 'tumorCut');
+      run(g, 0.2);
+      // (nothing of the tumor is left standing in the cut)
+      const left = g.tumor ? g.tumor.cells.length : 0;
+      if (!g.tumor || !g.tumor.cells.some((c) => CTD.Injury.blocks(g, c.x, c.y, c.radius * 0.5))) clean++;
+      if (!ev) { if (left === n0) counted++; continue; }
+      crossed++;
+      if (left === n0 - ev.count && (g.stats.tumorCut || 0) === ev.count) counted++;
+      if (!example) example = ev.count + ' of ' + n0 + ' cells on map ' + seed;
+      // what is left goes on growing, but not into the open cut
+      if (g.tumor) {
+        for (let i = 0; i < 6; i++) T.grow(g);
+        if (g.tumor.cells.length > left && !g.tumor.cells.some((c) => CTD.Injury.blocks(g, c.x, c.y, c.radius * 0.5))) grows++;
+      } else grows++;
+    }
+    check('an injury that opens across a tumor destroys the tumor cells in its way (' + crossed + ' of ' + cuts + ' cuts crossed it: ' + example + ')', crossed >= 5 && clean === cuts && counted === cuts);
+    check('what the cut missed grows back, round the open cut', grows === crossed);
+    const g = tumorGame(31, 6), wallCell = g.tumor.wallCell, root = g.tumor.cells.find((c) => c.root);
+    T.excise(g, (c) => c === root);
+    run(g, 0.1);
+    check('with its first cell cut out, the wall closes behind it and the rest lives on', !!g.tumor && g.tumor.cells.length === 5 && wallCell.state !== 'tumor');
+    const atp = g.atp;
+    T.excise(g, () => true);
+    let cured = false;
+    run(g, 0.1, (evs) => evs.forEach((e) => { if (e.type === 'tumorCured') cured = true; }));
+    check('a cut that takes every cell cures it', !g.tumor && cured && g.atp >= atp + R.tumorCure);
+  })();
+
+  // --- turned macrophages
+  (function () {
+    const g = tumorGame(15, R.tumorStages[1]);
+    g.tumorRng = () => 0.999;
+    g.tumor.divs = 99;
+    const macs = [0, 1, 2, 3].map((i) => near(g, 'macrophage', 16, i));
+    run(g, R.tamEvery - 1);
+    const early = macs.filter((m) => m.tam).length;
+    run(g, R.tamEvery * 4);
+    const turned = macs.filter((m) => m.tam);
+    check('stage 2: the tumor turns a macrophage in its field every ' + R.tamEvery + ' s, up to ' + R.tamMax[1] + ' (none after ' + (R.tamEvery - 1) + ' s, ' + turned.length + ' of 4 later)',
+      early === 0 && turned.length === R.tamMax[1]);
+    const virus = Enemies.spawn(g, 'common', Path.nearest(g.path, turned[0].x, turned[0].y).d - 20, { hpMul: 50 });
+    const k0 = turned[0].kills;
+    let lost = null, bites = 0, lunged = false;
+    const victim = put(g, 'nk', turned[0].x + 36, turned[0].y); // right beside one of them
+    const hpV = victim.hp;
+    run(g, 2, (evs) => { evs.forEach((e) => { if (e.type === 'tamBite') bites++; }); if (turned[0].eat && turned[0].eat.target === victim && Math.abs(turned[0].eat.cx) + Math.abs(turned[0].eat.cy) > 3) lunged = true; });
+    check('a turned macrophage attacks the nearest immune cell with the lunge it used on invaders: each bite takes ' + (R.tamDps * turned[0].s.cooldown).toFixed(1) + ' health (' + R.tamDps + ' a second)',
+      lunged && bites > 0 && victim.hp < hpV && victim.hp > hpV - bites * R.tamDps * turned[0].s.cooldown - 0.01);
+    run(g, 60, (evs) => evs.forEach((e) => { if (e.type === 'cellLost' && e.by === 'tam') lost = e.tower; }));
+    check('it stops eating invaders, and the cell it bites can die (lost: ' + lost + ')', turned[0].kills === k0 && !!lost);
+    // a CAR-T's field frees them
+    const car = put(g, 'cart', turned[0].x + 26, turned[0].y);
+    car.home = { x: car.x, y: car.y };
+    g.inWave = false; // (so it stands still)
+    run(g, 0.3);
+    check('inside a CAR-T\'s field it turns back', !turned[0].tam);
+    g.inWave = true;
+    g.towers = g.towers.filter((t) => t !== car);
+    // curing the tumor frees the rest
+    g.tumor.cells.forEach((c) => { c.dead = true; });
+    run(g, 0.3);
+    check('when the tumor is destroyed every turned macrophage turns back', !g.tumor && macs.every((m) => m.dead || !m.tam));
+    const g2 = tumorGame(15, R.tumorStages[2]);
+    check('stage 3 holds more of them (' + R.tamMax.slice(1).join(', ') + ' by stage)', R.tamMax[2] > R.tamMax[1] && R.tamMax[3] >= R.tamMax[2] && R.tamMax[0] === 0);
+  })();
+
+  // --- stage 4: metastasis
+  (function () {
+    const g = tumorGame(16, R.tumorStages[3] - 1);
+    check('chemotherapy is not on offer before the tumor has spread', !T.chemoUnlocked(g) && !T.chemo(g));
+    T.grow(g);
+    g.tumorRng = () => 0.999;
+    let chunks = 0;
+    const hp0 = g.health;
+    g.tumor.divs = 99;
+    run(g, R.metGap * R.metChunks + 1, (evs) => evs.forEach((e) => { if (e.type === 'chunk') chunks++; }));
+    const pieces = g.enemies.filter((e) => e.def.chunk);
+    check('stage 4: ' + R.metChunks + ' pieces break off into the vessel, ' + R.metGap + ' s apart', chunks === R.metChunks && pieces.length === R.metChunks && g.tumor.cells.length === R.tumorStages[3] - R.metChunks);
+    // one at full health, one at half, one nearly gone
+    pieces[1].hp = pieces[1].maxHp * 0.5;
+    pieces[2].hp = pieces[2].maxHp * 0.05;
+    const lands = [];
+    run(g, 200, (evs) => evs.forEach((e) => { if (e.type === 'metLand') lands.push(e.amount); }));
+    check('a piece that reaches the end costs up to ' + R.metDamage + ' Body Health, less the more it has been worn down (' + lands.join(', ') + ')',
+      lands.length === 3 && lands[0] === R.metDamage && lands[1] === R.metDamage / 2 && lands[2] === Math.ceil(R.metDamage * 0.05) && g.health === hp0 - lands.reduce((a, b) => a + b, 0) && g.mets === 3);
+    // the damage every wave
+    g.health = 100;
+    g.inWave = false;
+    g.queue = [];
+    g.wave = 40;
+    Game.startWave(g);
+    check('each piece that settled costs ' + R.metDot + ' Body Health at the start of every wave (' + (100 - g.health) + ' for 3)', g.health === 100 - 3 * R.metDot);
+    // chemotherapy
+    g.atp = R.chemoCost - 1;
+    const poor = T.chemo(g);
+    g.atp = R.chemoCost;
+    g.health = R.chemoHealth;
+    const weak = T.chemo(g);
+    g.health = 80;
+    Enemies.spawn(g, 'chunk', 200, { hpMul: 1 });
+    const ok = T.chemo(g);
+    run(g, 0.1);
+    check('chemotherapy costs ' + R.chemoCost + ' ATP and ' + R.chemoHealth + ' Body Health, and is refused to a body with ' + R.chemoHealth + ' or less',
+      !poor && !weak && ok && g.atp === 0 && g.health === 80 - R.chemoHealth);
+    check('it clears what has spread, destroys the pieces in the vessel, and shrinks the tumor back to stage ' + R.chemoStage + ' (' + g.tumor.cells.length + ' cells)',
+      g.mets === 0 && !g.enemies.some((e) => e.def.chunk && !e.dead) && g.tumor.stage === R.chemoStage && g.tumor.cells.length === R.tumorStages[R.chemoStage - 1] && !g.tumor.cells[0].dead);
+    const h = g.health;
+    g.inWave = false; g.queue = []; g.enemies = [];
+    Game.startWave(g);
+    check('after it, no more damage every wave', g.health === h);
+    // left alone at stage 4, it sheds again
+    const g2 = tumorGame(17, R.tumorStages[3]);
+    g2.tumorRng = () => 0.999;
+    let again = 0;
+    for (let w = 0; w < R.metEvery; w++) { g2.inWave = false; g2.queue = []; g2.enemies = []; g2.wave = 40 + w; Game.startWave(g2); run(g2, 12, (evs) => evs.forEach((e) => { if (e.type === 'chunk') again++; })); }
+    check('a stage 4 tumor left alone sheds another ' + R.metChunks + ' every ' + R.metEvery + ' waves (' + again + ' in all)', again === R.metChunks * 2); // (the three from reaching stage 4, and three more)
+  })();
+
+  // --- CAR-T
+  (function () {
+    const g = Game.create({ mode: 'class', seed: 7 });
+    g.atp = 5000;
+    const k = put(g, 'killerT', 300, 80);
+    g.wave = R.cancerWave - 2;
+    check('the CAR-T option opens with the cancer wave, not before', !T.canCar(g, k));
+    g.wave = R.cancerWave - 1;
+    CTD.TOWERS.killerT.upgrades.forEach((u, i) => { if (!u.special) level(k, i, u.costs.length); });
+    const atp = g.atp, tube = T.makeCar(g, k);
+    check('making a CAR-T costs ' + R.carCost + ' ATP, takes the killer T-cell off the field, and puts it in the lab for ' + R.carRounds + ' waves',
+      !!tube && g.atp === atp - R.carCost && g.towers.indexOf(k) < 0 && g.lab.length === 1 && tube.rounds === R.carRounds);
+    check('a fully upgraded killer T-cell makes a fully upgraded CAR-T', tube.levels.join() === CTD.TOWERS.cart.upgrades.map((u) => u.costs.length).join());
+    const k2 = put(g, 'killerT', 340, 80), ups = CTD.TOWERS.killerT.upgrades;
+    level(k2, ups.findIndex((u) => u.key === 'damage'), 2);
+    level(k2, ups.findIndex((u) => u.key === 'range'), 1);
+    const part = T.carLevels(k2), cu = CTD.TOWERS.cart.upgrades;
+    check('upgrades carry over one for one: damage to costimulation, probing to the PD-1 decoy, range to IL-12 release (the field), aim to heparanase (speed)',
+      part[cu.findIndex((u) => u.key === 'damage')] === 2 && part[cu.findIndex((u) => u.key === 'field')] === 1 && part[cu.findIndex((u) => u.key === 'resist')] === 0 && part[cu.findIndex((u) => u.key === 'speed')] === 0);
+    check('a CAR-T is not sold in the shop', !Game.place(g, 'cart', 500, 80) && CTD.TOWER_ORDER.indexOf('cart') < 0);
+    const spot = spotByPath(g, 'cart', 700, 1);
+    const early = T.placeCar(g, tube, spot.x, spot.y);
+    let ready = 0;
+    for (let w = 0; w < R.carRounds; w++) { CTD.Tumor.endWave(g); ready += g.events.filter((e) => e.type === 'carReady').length; g.events.length = 0; if (w < R.carRounds - 1 && T.placeCar(g, tube, spot.x, spot.y)) ready = 99; }
+    const atp2 = g.atp, car = T.placeCar(g, tube, spot.x, spot.y);
+    check('it cannot be placed until ' + R.carRounds + ' waves have ended; then it goes anywhere a cell can, at no further cost', !early && ready === 1 && !!car && g.atp === atp2 && g.lab.length === 0 && car.type === 'cart');
+    check('it arrives with the levels it was made with', car.levels.join() === tube.levels.join() && car.s.damage === CTD.TOWERS.cart.stats.damage * 3.5);
+    for (let i = 0; i < R.carTubes; i++) T.makeCar(g, put(g, 'killerT', 300 + i * 40, 520));
+    const extra = put(g, 'killerT', 600, 520);
+    check('the lab holds ' + R.carTubes + ' at a time', g.lab.length === R.carTubes && T.training(g).length === R.carTubes && !T.canCar(g, extra));
+    g.lab[1].rounds = 0;
+    g.lab[2].rounds = 0;
+    g.lab[2].levels[0] = 2;
+    check('one that is finished leaves its tube free for the next; the finished ones wait to be placed, the most upgraded first',
+      T.training(g).length === R.carTubes - 2 && T.canCar(g, extra) && T.ready(g).length === 2 && T.ready(g)[0] === g.lab[2]);
+  })();
+  (function () {
+    const g = tumorGame(18, 9);
+    g.tumorRng = () => 0.999;
+    g.tumor.divs = 99;
+    const car = near(g, 'cart', 60, 0), home = { x: car.x, y: car.y }, hp0 = totalHp(g), mixed = g.tumor.cells.some((c) => !c.mhc) && g.tumor.cells.some((c) => c.clone > 0);
+    g.inWave = false;
+    run(g, 5);
+    check('between waves a CAR-T stands still, and does no harm', car.x === home.x && totalHp(g) === hp0);
+    g.inWave = true;
+    let spot = 0, walked = false, closest = Infinity;
+    const off = (evs) => { closest = Math.min(closest, Path.nearest(g.path, car.x, car.y).dist); };
+    let readyAt = -1, harmAt = -1, armed = 0, stood = 0, fastest = 0, px = car.x, py = car.y;
+    run(g, 10, (evs, at) => {
+      evs.forEach((e) => { if (e.type === 'carSpot') spot++; if (e.type === 'carArmed') armed++; });
+      if (car.walking) walked = true;
+      if (readyAt < 0 && car.wind > 0) readyAt = at;
+      if (car.wind > 0 && car.x === px && car.y === py) stood += DT;
+      if (harmAt < 0) fastest = Math.max(fastest, CTD.dist(car.x, car.y, px, py) / DT);
+      px = car.x; py = car.y;
+      if (harmAt < 0 && totalHp(g) < hp0) harmAt = at;
+      off();
+    });
+    check('in a wave, with a tumor cell in its range, it walks to the tumor and attacks it', spot === 1 && walked && (car.engaged || g.stats.tumorKills > 0) && totalHp(g) < hp0);
+    // (how long the same trip takes at a walk, with no stopping)
+    const twin = tumorGame(18, 9);
+    twin.tumorRng = () => 0.999;
+    twin.tumor.divs = 99;
+    const stroll = near(twin, 'cart', 60, 0), hpT = totalHp(twin);
+    stroll.readyWave = twin.wave;
+    let strollAt = -1, none = 0, again = 0;
+    run(twin, 10, (evs, at) => { evs.forEach((e) => { if (e.type === 'carArmed') none++; }); if (strollAt < 0 && totalHp(twin) < hpT) strollAt = at; });
+    twin.wave++; // (the next wave: the same tumor is found afresh)
+    stroll.prey = null;
+    run(twin, 4, (evs) => evs.forEach((e) => { if (e.type === 'carArmed') again++; }));
+    check('the first time in a wave that it finds a tumor it stops to get ready: ' + car.s.windup + ' s, longer where the tumor is slowing it (' + stood.toFixed(2) + ' s without moving here), then charges',
+      readyAt >= 0 && armed === 1 && stood > car.s.windup - 0.1 && stood < car.s.windup * 2 && fastest > car.s.speed * 1.3 && fastest <= car.s.speed * car.s.dashMax + 0.5);
+    check('...and is at the tumor about when it would have been at a walk (' + harmAt.toFixed(1) + ' s against ' + strollAt.toFixed(1) + ' s)', harmAt > 0 && strollAt > 0 && Math.abs(harmAt - strollAt) < 0.6);
+    g.atp = 0;
+    let cured = false, restarts = 0;
+    run(g, 240, (evs) => { evs.forEach((e) => { if (e.type === 'tumorCured') cured = true; if (e.type === 'carArmed') armed++; }); if (car.exhausted) { g.atp = R.carRestart; if (T.restart(g, car)) restarts++; } off(); });
+    check('it kills every kind of tumor cell (other clones, no MHC, the root): the tumor is destroyed (' + restarts + ' restarts on the way)', mixed && cured && car.kills >= 9);
+    check('after that it does not stop again in the same wave, whatever it finds (' + armed + ' time in all, ' + restarts + ' restarts)', armed === 1);
+    check('in the next wave it gets ready again, once (' + again + ')', none === 0 && again === 1);
+    check('on the way it never sets foot in the vessel (closest to its middle: ' + closest.toFixed(0) + ' px; the vessel is ' + CTD.MAP.vesselHalfWidth + ' px to its edge)',
+      closest >= CTD.MAP.vesselHalfWidth + R.carClear - 2);
+    run(g, 30);
+    check('with nothing left to hunt it walks back to where it was put', CTD.dist(car.x, car.y, home.x, home.y) < 1 && !car.walking);
+  })();
+  (function () {
+    // the vessel is in its way
+    let done = 0, stayed = 0, harmless = 0, blocked = 0, told = 0, shot = 0, still = 0, hurt = 0, sides = 0, tiring = 0;
+    for (let seed = 1; seed <= 40 && done < 6; seed++) {
+      const g = tumorGame(seed, 9), tm = g.tumor;
+      g.tumorRng = () => 0.999;
+      tm.divs = 99;
+      let spot = null, yes = 0;
+      for (let d = 70; d < 150; d += 8) {
+        for (let a = 0; a < 6.28; a += 0.25) {
+          const x = tm.x + Math.cos(a) * d, y = tm.y + Math.sin(a) * d;
+          if (!Game.canPlace(g, 'cart', x, y)) continue;
+          const reach = T.carReach(g, x, y, CTD.TOWERS.cart.stats.range);
+          if (reach === 'yes') yes++;
+          if (reach === 'no' && !spot && Path.nearest(g.path, x, y).d > 140) spot = { x, y };
+        }
+      }
+      if (!spot) continue;
+      done++;
+      if (yes) sides++;
+      const car = put(g, 'cart', spot.x, spot.y), hp0 = totalHp(g);
+      car.home = { x: spot.x, y: spot.y };
+      let far = 0, up = false;
+      run(g, 15, (evs) => { evs.forEach((e) => { if (e.type === 'rail') far++; }); if (car.gunUp > 0 && car.gunUp < 1) up = true; });
+      if (car.x === spot.x && car.y === spot.y) stayed++;
+      // (all the harm it does is its shots, and each is worth far less than its hands)
+      const lost = hp0 - totalHp(g);
+      if (up && far >= 5 && lost > 0 && lost <= far * car.s.damage * car.s.gunTumor + 0.01 && lost / 15 < car.s.damage * 0.5) harmless++;
+      if (car.blocked && !car.engaged) blocked++;
+      if (car.tired > 0) tiring++; // (in range of the tumor is often inside its microenvironment too)
+      // a piece of tumor comes down the vessel past it
+      const piece = Enemies.spawn(g, 'chunk', Path.nearest(g.path, car.x, car.y).d - 110, { hpMul: 1 });
+      let seen = false;
+      run(g, 12, () => { if (car.gunAt === piece) seen = true; });
+      if (seen) shot++;
+      if (car.x === spot.x && car.y === spot.y && !car.walking) still++;
+      if (piece.dead || piece.hp <= piece.maxHp - car.s.damage * car.s.gun + 1) hurt++;
+      if (T.carReach(g, spot.x, spot.y, CTD.TOWERS.cart.stats.range) === 'no') told++;
+    }
+    check('a CAR-T cannot cross the vessel: put across it from the tumor (' + done + ' maps), it stays where it is', done >= 4 && stayed === done && blocked === done && told === done);
+    check('...and shoots the tumor from there: its rail gun comes down, then a shot every ' + CTD.TOWERS.cart.stats.shotTime + ' s worth ' + CTD.TOWERS.cart.stats.gunTumor + ' s of its damage (under half of what it does up close; ' + tiring + ' of ' + done + ' were inside the microenvironment, and tiring)', harmless === done);
+    check('a piece of tumor in the vessel comes first, and it shoots that from where it stands (' + shot + ' of ' + done + '), each shot worth ' + CTD.TOWERS.cart.stats.gun + ' s of its damage', shot === done && still === done && hurt === done);
+    check('the same tumor can be reached from the other side', sides >= done - 1);
+  })();
+  (function () {
+    const g = tumorGame(19, R.tumorStages[2] + 2);
+    g.tumorRng = () => 0.999;
+    g.tumor.divs = 99;
+    g.tumor.cells.forEach((c) => { c.hp = c.maxHp = 1e7; }); // (so the fight goes on)
+    const car = near(g, 'cart', 20, 0), far = near(g, 'cart', R.tumorField[2] + 60, 0);
+    far.s.range = 0; // (this one stays out of it)
+    let at = -1;
+    run(g, car.s.stamina + 25, (evs, t) => evs.forEach((e) => { if (e.type === 'carExhausted' && at < 0) at = t; }));
+    check('inside the microenvironment its stamina runs down: exhausted after ' + at.toFixed(0) + ' s (stamina ' + car.s.stamina + ' s), and then it does nothing; one outside it never tires',
+      at >= car.s.stamina - 1 && at < car.s.stamina + 20 && car.exhausted && !car.engaged && far.tired === 0 && !far.exhausted);
+    const shielded = near(g, 'nk', 0, 0);
+    run(g, 0.3);
+    check('an exhausted CAR-T has no field', !!shielded.sup);
+    g.atp = R.carRestart - 1;
+    const poor = T.restart(g, car);
+    g.atp = R.carRestart + 5;
+    const ok = T.restart(g, car);
+    check('restarting it costs ' + R.carRestart + ' ATP', !poor && ok && g.atp === 5 && !car.exhausted && car.tired === 0);
+    const tough = near(g, 'cart', 20, 1);
+    level(tough, CTD.TOWERS.cart.upgrades.findIndex((u) => u.key === 'resist'), 3);
+    check('the PD-1 decoy: more stamina (' + tough.s.stamina.toFixed(0) + ' s against ' + car.s.stamina + '), and more of the suppression shrugged off (' + tough.s.resist + ' against ' + car.s.resist + ')',
+      tough.s.stamina > car.s.stamina * 2 && tough.s.resist > car.s.resist);
+  })();
+  (function () {
+    // the carnage helps presenters find it: further away, and far more often
+    function found(withCar) {
+      let hits = 0;
+      for (let seed = 1; seed <= 30; seed++) {
+        const g = tumorGame(seed, 8);
+        g.tumor.divs = 99;
+        const d = near(g, 'dc', 150, 0); // out of its own range of most of the tumor
+        if (withCar) { const c = near(g, 'cart', 20, 0); level(c, 0, 3); level(c, 1, 3); }
+        else { const k = near(g, 'killerT', 20, 0), h = near(g, 'helperT', 20, 1); knowAll(h, 'active'); knowAll(k, 'learned'); level(k, 2, 3); }
+        run(g, 40);
+        if (CL.some((a) => CTD.Adaptive.presents(d, a))) hits++;
+      }
+      return hits / 30;
+    }
+    const withCar = found(true), without = found(false);
+    check('cells killed by a CAR-T spill antigen further (x' + R.tumorCarnageRange + ' range) and more surely (' + R.tumorCarnage * 100 + '% a cell, against ' + R.tumorShed * 100 +
+      '%): a distant dendritic cell finds the tumor in ' + Math.round(withCar * 100) + '% of games, against ' + Math.round(without * 100) + '% when a killer T-cell does the killing', withCar > 0.8 && withCar > without + 0.3);
+  })();
+
+  // --- the whole game
+  const s = full.g.stats;
+  check('in the full Class game the bot sends a killer T-cell to the lab, places the CAR-T beside the tumor, and the tumor is destroyed (stage ' + s.tumorStage + ' at its worst, ' +
+    (s.tumorKills || 0) + ' tumor cells killed, ' + (s.chunks || 0) + ' pieces shed)', s.tumors === 1 && s.tumorsCured === 1 && s.cars >= 1 && !full.g.tumor);
+  const ignored = play('Full chain, ignores the tumor', chain(55, 55), { onTick: fightBacteria({ noTumor: true }), beforeWave: (g) => { if (g.wave === R.cancerWave - 1) g.health = 100; } });
+  check('ignoring the tumor: it reaches stage 4 and spreads before the last wave (' + (ignored.g.stats.chunks || 0) + ' pieces, ' + (ignored.g.stats.mets || 0) + ' settled, ended wave ' + ignored.g.wave + ' with ' + Math.round(ignored.g.health) + ' health)',
+    ignored.g.stats.tumorStage === 4 && ignored.g.stats.chunks >= R.metChunks && (ignored.g.over || ignored.g.health < 60));
 })();
 
 console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nAll checks passed');

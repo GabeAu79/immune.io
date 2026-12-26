@@ -34,7 +34,17 @@
     // An injury: nothing walks in at the entry. Everything comes through a cut (see
     // sim/injury.js and the cut... entries of CTD.RULES), until the player seals it.
     /* 23 */ { hp: 3.4, injury: true, g: [] },
-    /* 24 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] }
+    /* 24 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] },
+    // Cancer: as this wave starts a wall cell turns into a tumor (see sim/tumor.js and
+    // the tumor... entries of CTD.RULES). The waves from here to the last are lighter
+    // than wave 24 and no tougher (same `hp`): the tumor is the problem, and it takes
+    // several waves to play out. Wave 30, the finale, is wave 24 over again.
+    /* 25 */ { hp: 3.4, cancer: true, g: [['common', 18, 0.6, 0], ['cloaked', 12, 0.8, 6], ['staph', 8, 1.4, 12], ['cell_common', 2, 6, 18], ['stealth', 12, 0.9, 24]] },
+    /* 26 */ { hp: 3.4, g: [['commonFast', 20, 0.4, 0], ['ecoli', 8, 1.6, 5], ['stealth', 14, 0.8, 10], ['cell_stealth', 2, 6, 16], ['strep', 8, 1.4, 22], ['hiv', 12, 0.9, 28]] },
+    /* 27 */ { hp: 3.4, g: [['common', 20, 0.5, 0], ['staph', 10, 1.2, 4], ['syn_common', 1, 0, 10], ['cloaked', 14, 0.7, 14], ['tb', 3, 5, 20], ['cell_hiv', 2, 7, 26], ['stealth', 14, 0.8, 30]] },
+    /* 28 */ { hp: 3.4, g: [['commonTough', 12, 1, 0], ['worm', 1, 0, 5], ['strep', 8, 1.4, 8], ['hiv', 16, 0.8, 14], ['ecoli', 10, 1.5, 20], ['cell_cloaked', 2, 6, 26], ['stealth', 16, 0.7, 30]] },
+    /* 29 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['staph', 12, 1, 4], ['syn_stealth', 1, 0, 10], ['hiv', 16, 0.8, 12], ['strep', 8, 1.3, 18], ['tb', 4, 4, 22], ['cell_hiv', 2, 7, 26], ['stealth', 16, 0.7, 30]] },
+    /* 30 */ { hp: 3.4, g: [['commonFast', 24, 0.35, 0], ['worm', 1, 0, 4], ['staph', 12, 1, 6], ['hiv', 18, 0.8, 10], ['strep', 10, 1.2, 14], ['cell_hiv', 2, 7, 16], ['ecoli', 10, 1.5, 20], ['tb', 4, 4, 24], ['stealth', 18, 0.7, 28], ['plague', 1, 0, 32], ['worm', 1, 0, 40]] }
   ];
 
   // Rough "cost" of each enemy when the Freeplay generator spends its budget.
@@ -64,8 +74,11 @@
   //             and `injuryDouble` the chance that it is a double one (two cuts at once).
   //             Neither ever grows. Menu Freeplay uses the same chances from wave
   //             `injuryFreeplay`, and has its own boss rule (see `generate`).
+  //   cancer  = the fixed chance that a wall cell turns into a tumor as an ordinary
+  //             wave starts (never while there is a tumor already, or what one left
+  //             behind; see sim/tumor.js). Menu Freeplay: from wave `cancerFreeplay`.
   var AFTER = {
-    injury: 0.10, injuryDouble: 0.05, injuryFreeplay: 10,
+    injury: 0.10, injuryDouble: 0.05, injuryFreeplay: 10, cancer: 0.05, cancerFreeplay: 12,
     hp: 1.035, budget: 640, budgetStep: 40, groups: 8, groupEvery: 4, stagger: 5,
     bosses: 2, bossEvery: 4, bossSure: 5,
     cap: { virus: 24, bacteria: 10, tough: 3 }, capStep: { virus: 2, bacteria: 0.5, tough: 0.25 },
@@ -147,6 +160,7 @@
   }
 
   CTD.Waves = {
+    CLASS: CLASS, AFTER: AFTER, // (for the tests)
     // mode 'class': the first waves are scripted (the list above), later ones generated,
     //               picking up gently from the last scripted wave (see AFTER).
     // mode 'freeplay': every wave is generated, starting a little harder.
@@ -158,6 +172,9 @@
       var roll = n >= first ? CTD.makeRng((seed || 1) * 31 + n * 104729 + 11)() : 1;
       if (roll < AFTER.injuryDouble) return { hp: spec.hp, injury: 2, g: [] }; // two cuts at once
       if (roll < AFTER.injuryDouble + AFTER.injury) return { hp: spec.hp, injury: true, g: [] };
+      // ...or a tumor begins, along with the wave
+      var firstCancer = mode === 'class' ? CLASS.length + 2 : AFTER.cancerFreeplay;
+      if (n >= firstCancer && CTD.makeRng((seed || 1) * 53 + n * 130003 + 29)() < AFTER.cancer) spec.cancer = true;
       return spec;
     },
     after: AFTER,

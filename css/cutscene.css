@@ -1,0 +1,27 @@
+/* Styles for cutscenes (see js/ui/cutscene.js). The overlay canvas is placed and sized
+   over the game's canvas by the script; this only says how it and its button look. */
+#cutscene {
+  position: absolute;
+  z-index: 6; /* over the playfield and the developer panel, under the pop-ups */
+  display: none;
+  background: transparent;
+  touch-action: none;
+  cursor: default;
+}
+#cutscene-skip {
+  position: absolute;
+  z-index: 7;
+  display: none;
+  min-width: 78px;
+  min-height: 40px;
+  padding: 6px 14px;
+  font: bold 16px "Comic Sans MS", "Comic Sans", "Comic Neue", cursive;
+  color: #fff;
+  background: rgba(59, 35, 20, 0.82);
+  border: 3px solid #fff;
+  border-radius: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#cutscene-skip:hover { background: rgba(110, 60, 30, 0.9); }
+body.compact #cutscene-skip { min-height: 44px; font-size: 15px; }

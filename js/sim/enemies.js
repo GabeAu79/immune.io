@@ -51,6 +51,10 @@
   //   squads, eosinophil granules and flurries), which get through a worm's hide.
   Enemies.damage = function (g, e, amount, src) {
     if (e.dead) return;
+    if (e.kind === 'tumor') { // a tumor cell, or a piece of one: most things cannot hurt it
+      amount = CTD.Tumor.hurt(g, e, amount, src);
+      if (!(amount > 0)) return;
+    }
     if (src.tower && src.tower.sup) amount *= src.tower.sup.damage; // inside a plague cloud
     if (e.def.armor && !src.parasite) amount *= e.def.armor;
     // TB's waxy coat blunts every innate attack (NK granules included). A macrophage
@@ -72,6 +76,7 @@
 
   Enemies.kill = function (g, e, src) {
     e.dead = true;
+    if (e.fixed && e.tumor) { CTD.Tumor.cellDied(g, e, src); return; }
     var isCell = e.kind === 'cell';
     var clean = !isCell || src.kind === 'cyto';
     e.cleanDeath = clean;
@@ -99,7 +104,8 @@
       g.events.push({ type: 'clean', x: e.x, y: e.y, r: e.radius, reward: reward, antigen: e.antigen });
     } else {
       if (e.def.settle) g.stats.toxoCaught = (g.stats.toxoCaught || 0) + 1;
-      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind !== 'virus', huge: e.kind === 'parasite', toxo: !!e.def.settle });
+      if (e.def.chunk) g.stats.chunksKilled = (g.stats.chunksKilled || 0) + 1;
+      g.events.push({ type: 'pop', x: e.x, y: e.y, reward: reward, antigen: e.antigen, big: e.kind !== 'virus', huge: e.kind === 'parasite', toxo: !!e.def.settle, chunk: !!e.def.chunk });
     }
   };
 
@@ -140,7 +146,7 @@
           CTD.Wall.arrive(g, e);
           if (e.dead) continue;
         }
-        if (e.kind !== 'cell') CTD.Tunnels.cross(g, e, was); // infected cells are too big for a tunnel
+        if (e.kind !== 'cell' && e.kind !== 'tumor') CTD.Tunnels.cross(g, e, was); // infected cells and pieces of tumor are too big for a tunnel
         if (!e.tunnel) {
           CTD.Path.posAt(g.path, e.d, e);
           if (e.x !== ox || e.y !== oy) e.ang = Math.atan2(e.y - oy, e.x - ox);
@@ -252,6 +258,7 @@
 
   // Reached the vital organs: fever and inflammation burn it off, at a cost.
   Enemies.leak = function (g, e) {
+    if (e.def.chunk) { CTD.Tumor.landed(g, e); return; } // a piece of tumor: it settles (metastasis)
     e.dead = true;
     if (!e.def.leak) { // Toxoplasma: it wanders off and no harm is done
       g.events.push({ type: 'toxoGone' });

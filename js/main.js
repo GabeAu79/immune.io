@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
-  var Game = CTD.Game, Draw = CTD.Draw, Sound = CTD.Sound, Modals = CTD.Modals, Hud = CTD.Hud, T = CTD.TEXT;
+  var Game = CTD.Game, Draw = CTD.Draw, Sound = CTD.Sound, Modals = CTD.Modals, Hud = CTD.Hud, T = CTD.TEXT, Cutscene = CTD.Cutscene;
 
   var STEP = 1 / 60;
   var STAGE_W = 1070, STAGE_H = 652;
@@ -20,6 +20,8 @@
   var pendingBriefing = null;
   var resistNotes = []; // species whose antibiotic resistance just rose, for one banner
   var toldTunnel = false, toldWall = false;
+  var stageCards = {}; // tumor stages whose cards have been shown this game
+  var foundAt = {}; // tumor antigen -> when a presenter last picked it up (for the banner)
 
   // ---------------------------------------------------------------- actions
 
@@ -65,16 +67,21 @@
     briefed = {};
     toldTunnel = false;
     toldWall = false;
+    stageCards = {};
+    foundAt = {};
     Draw.clearFx();
     Hud.reset();
     brief(1);
   };
 
-  App.setPlacing = function (type) {
+  // tube: placing a CAR-T ('cart'): the test tube it comes out of
+  App.setPlacing = function (type, tube) {
     App.ui.placing = type;
+    App.ui.tube = type === 'cart' ? tube : null;
     if (type) {
       App.ui.selected = null;
-      if (type === 'platelet') Hud.setInfo('item', type); else Hud.setInfo('tower', type); // (platelets are not a cell)
+      // (platelets are not a cell, and a CAR-T is not in the shop)
+      if (type === 'platelet') Hud.setInfo('item', type); else if (type === 'cart') Hud.setInfo('item', 'cart'); else Hud.setInfo('tower', type);
     } else {
       Hud.setInfo('wave');
     }
@@ -87,7 +94,7 @@
   };
 
   App.startWave = function () {
-    if (!App.g || Modals.isOpen()) return;
+    if (!App.g || Modals.isOpen() || Cutscene.active()) return;
     if (Game.startWave(App.g)) {
       App.ui.paused = false;
       Sound.play('wave');
@@ -99,6 +106,8 @@
   App.skipWave = function () {
     var g = App.g;
     if (!g || g.over) return;
+    if (g.sham) { Game.devHold(g, false); return; } // (only held "in a wave": that is all there is to end)
+    if (g.hold) Game.devHold(g, false);
     if (g.inWave) {
       g.queue = [];
       g.enemies.forEach(function (e) { e.dead = true; });
@@ -128,6 +137,7 @@
     var g = App.g, A = ev.antigen ? CTD.ANTIGENS[ev.antigen] : null;
     switch (ev.type) {
       case 'pop':
+        if (ev.chunk) Draw.banner(T.ui.chunkDead, '#b8f29a');
         if (ev.huge) {
           Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: A.color, n: 26, spread: 60, size: 6, life: 0.9, max: 0.9 });
           Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 70, color: A.color, lw: 6, life: 0.6, max: 0.6 });
@@ -406,7 +416,7 @@
         Sound.play('cloud', 0.3);
         break;
       case 'cellLost':
-        Draw.banner(T.towers[ev.tower].name + (ev.by === 'needle' ? T.ui.lostNeedle : T.ui.lostToxin), '#ff9f8a');
+        Draw.banner(T.towers[ev.tower].name + (ev.by === 'needle' ? T.ui.lostNeedle : ev.by === 'tam' ? T.ui.lostTam : T.ui.lostToxin), '#ff9f8a');
         Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: 50, color: '#e2574c', lw: 5, life: 0.6, max: 0.6 });
         Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: Draw.COLORS[ev.tower], n: 10, spread: 26, size: 4, life: 0.6, max: 0.6 });
         Sound.play('lost', 0.3);
@@ -458,6 +468,159 @@
         Draw.floatText(ev.x, ev.y - 30, T.ui.cutSealedFloat, '#b8f29a', 22);
         Sound.play('seal');
         break;
+      // ---- cancer
+      case 'cancer': {
+        App.select(null);
+        App.setPlacing(null);
+        var arrive = function () {
+          Draw.banner(T.ui.cancer, '#f0a6d0');
+          if (ev.forgot) Draw.banner(T.ui.cancerNew, '#ffd9d9');
+          Draw.shake(6);
+          Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 90, r1: 14, color: '#d267a0', lw: 5, life: 0.9, max: 0.9 });
+          Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 60, r1: 14, color: '#ffffff', lw: 3, delay: 0.25, life: 0.8, max: 0.8 });
+          Sound.play('lost');
+        };
+        // the first time: the cutscene, then (in Class mode) the cards that explain it
+        if (ev.first) {
+          Cutscene.play('uv', { x: ev.x, y: ev.y, ang: ev.ang, done: function () {
+            arrive();
+            if (g.mode === 'class') Modals.briefing(T.briefings.cancer);
+          } });
+        } else {
+          arrive();
+        }
+        break;
+      }
+      case 'tumorDivide':
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 5, r1: 18, color: '#f0a6d0', lw: 2.5, life: 0.35, max: 0.35 });
+        Sound.play('split', 0.3);
+        break;
+      case 'tumorStage':
+        if (ev.stage > ev.was) {
+          Draw.banner(T.ui.tumorStage[ev.stage - 1], '#f0a6d0');
+          Draw.shake(ev.stage === 4 ? 10 : 6);
+          Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 20, r1: 60 + CTD.RULES.tumorField[ev.stage - 1], color: '#a04bd0', lw: 6, life: 0.9, max: 0.9 });
+          Draw.floatText(ev.x, ev.y - 40, T.ui.tumorStageFloat.replace('{n}', ev.stage), '#f0a6d0', 20);
+          Sound.play(ev.stage === 4 ? 'ominous' : 'cloud');
+          if (g.mode === 'class' && !stageCards[ev.stage] && T.briefings['tumor' + ev.stage]) {
+            stageCards[ev.stage] = true;
+            Modals.briefing(T.briefings['tumor' + ev.stage]);
+          }
+        } else {
+          Draw.banner(T.ui.tumorShrunk.replace('{n}', ev.stage), '#b8f29a');
+        }
+        break;
+      case 'tumorFound':
+        Draw.floatText(ev.x, ev.y - 26, ev.carnage ? T.ui.tumorFoundCarnage : T.ui.tumorFound, A.color, 15);
+        // (one banner for each antigen, not one for each presenter that picks it up)
+        if (!(App.time - (foundAt[ev.antigen] || -99) < 12)) Draw.banner(T.ui.tumorFoundBanner.replace('{a}', A.name.toLowerCase()), A.color);
+        foundAt[ev.antigen] = App.time;
+        Draw.fx({ kind: 'spell', x: ev.cx, y: ev.cy, tx: ev.x, ty: ev.y, color: A.color, life: 1.1, max: 1.1 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 46, color: A.color, lw: 4, life: 0.6, max: 0.6 });
+        Draw.fx({ kind: 'flash', x: ev.x, y: ev.y, r: 34, color: A.color, alpha: 0.6, life: 0.9, max: 0.9 });
+        Sound.play('learn');
+        break;
+      case 'noMhc':
+        Draw.floatText(ev.x, ev.y - 8, T.ui.noMhc, '#dfe6f2', 11);
+        break;
+      case 'tumorPop':
+        Draw.fx({ kind: 'blebs', x: ev.x, y: ev.y, r: 12, life: 0.7, max: 0.7 });
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: ev.by === 'cart' ? '#c2343f' : A.color, n: ev.by === 'cart' ? 12 : 7, spread: ev.by === 'cart' ? 30 : 18, size: 3.4, life: 0.5, max: 0.5 });
+        Draw.floatText(ev.x, ev.y - 12, '+' + ev.reward, '#ffe08a', 11);
+        Sound.play(ev.by === 'cart' ? 'burst' : 'clean', 0.08);
+        break;
+      case 'tamRecruit':
+        Draw.floatText(ev.x, ev.y - 26, T.ui.tamRecruit, '#c9a2ff', 15);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 34, r1: 8, color: '#8a4bd0', lw: 4, life: 0.5, max: 0.5 });
+        if (ev.first) Draw.banner(T.ui.tamFirst, '#c9a2ff');
+        Sound.play('stab', 0.3);
+        break;
+      case 'tamFree':
+        Draw.floatText(ev.x, ev.y - 26, T.ui.tamFree, '#b8f29a', 14);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 8, r1: 34, color: '#ffb347', lw: 3, life: 0.4, max: 0.4 });
+        break;
+      case 'engulfed':
+        Draw.floatText(ev.x, ev.y - 26, T.ui.engulfed, '#c9a2ff', 14);
+        break;
+      case 'chunk':
+        Draw.shake(5);
+        Draw.fx({ kind: 'streak', x: ev.x, y: ev.y, x1: ev.tx, y1: ev.ty, life: 0.3, max: 0.3 });
+        Draw.fx({ kind: 'ring', x: ev.tx, y: ev.ty, r0: 8, r1: 40, color: '#d267a0', lw: 5, life: 0.5, max: 0.5 });
+        Draw.floatText(ev.tx, ev.ty - 30, T.ui.chunk, '#f0a6d0', 16);
+        Sound.play('burst', 0.3);
+        break;
+      case 'metLand':
+        Draw.fever();
+        Draw.shake(10);
+        Draw.floatText(CTD.W - 90, 440, T.ui.metLand + ev.amount, '#f0a6d0', 20);
+        Draw.banner(T.ui.metLandBanner.replace('{n}', CTD.RULES.metDot), '#f0a6d0');
+        Sound.play('leak');
+        break;
+      case 'metDot':
+        Draw.fever();
+        Draw.banner(T.ui.metDot.replace('{n}', ev.amount), '#f0a6d0');
+        Sound.play('leak', 0.15);
+        break;
+      case 'chemo':
+        Draw.banner(T.ui.chemo.replace('{n}', ev.health), '#c8f29a');
+        Draw.fx({ kind: 'chemo', x: CTD.W / 2, y: CTD.H / 2, life: 1.6, max: 1.6 });
+        Sound.play('rain');
+        break;
+      case 'tumorCured':
+        Draw.banner(T.ui.tumorCured + ' +' + ev.reward + ' ATP', '#b8f29a');
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 120, color: '#b8f29a', lw: 6, life: 0.9, max: 0.9 });
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 80, color: '#ffffff', lw: 4, delay: 0.15, life: 0.8, max: 0.8 });
+        Draw.floatText(ev.x, ev.y - 30, '+' + ev.reward + ' ATP', '#ffe08a', 20);
+        Sound.play('win');
+        break;
+      case 'tamBite':
+        Draw.fx({ kind: 'pop', x: ev.x, y: ev.y, color: '#7d2bb5', n: 4, spread: 12, size: 2.6, life: 0.3, max: 0.3 });
+        Sound.play('gulp', 0.12);
+        break;
+      case 'tumorCut':
+        ev.cells.forEach(function (c) {
+          Draw.fx({ kind: 'pop', x: c.x, y: c.y, color: '#c2343f', n: 9, spread: 24, size: 3.2, life: 0.5, max: 0.5 });
+        });
+        Draw.floatText(ev.x, ev.y - 30, T.ui.tumorCut, '#ffd9d9', 17);
+        Draw.banner(ev.all ? T.ui.tumorCutAll : ev.count === 1 ? T.ui.tumorCutOne : T.ui.tumorCutBanner.replace('{n}', ev.count), '#ffd9d9');
+        break;
+      case 'carStart':
+        Draw.floatText(ev.x, ev.y - 24, T.ui.carStart, '#ffb347', 15);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 30, r1: 4, color: '#ffb347', lw: 4, life: 0.45, max: 0.45 });
+        Draw.banner(T.ui.carStartBanner.replace('{n}', ev.tube.rounds), '#ffb347');
+        Sound.play('blink');
+        break;
+      case 'carReady':
+        Draw.banner(T.ui.carReady, '#ffb347');
+        Sound.play('learn');
+        break;
+      case 'carPlaced':
+        Draw.shake(6);
+        Draw.floatText(ev.x, ev.y - 34, T.ui.carPlaced, '#ffb347', 18);
+        Draw.fx({ kind: 'atfield', x: ev.x, y: ev.y, r: ev.tower.s.field, life: 0.8, max: 0.8 });
+        Sound.play('powerUp');
+        break;
+      case 'carWind':
+        Sound.play('rev', 0.3);
+        break;
+      case 'carArmed':
+        Draw.shake(4);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 10, r1: 46, color: '#ffb347', lw: 4, life: 0.35, max: 0.35 });
+        break;
+      case 'carSpot':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.carSpot, '#7fd0ff', 14);
+        Sound.play('locked', 0.2);
+        break;
+      case 'carExhausted':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.carExhausted, '#c9a2ff', 15);
+        Draw.banner(T.ui.carExhaustedBanner, '#c9a2ff');
+        Sound.play('powerDown', 0.3);
+        break;
+      case 'carRestart':
+        Draw.floatText(ev.x, ev.y - 34, T.ui.carRestart, '#ffb347', 16);
+        Draw.fx({ kind: 'ring', x: ev.x, y: ev.y, r0: 6, r1: 50, color: '#ffb347', lw: 4, life: 0.5, max: 0.5 });
+        Sound.play('powerUp');
+        break;
       case 'waveEnd':
         Draw.banner(T.ui.waveClear + ' +' + ev.bonus + ' ATP', '#b8f29a');
         if (ev.hivMutated) Draw.banner(T.ui.hivMutated, '#ff9fc0');
@@ -495,13 +658,14 @@
 
   function frame(ts) {
     var dt = Math.min(0.1, (ts - lastTs) / 1000 || 0);
-    watchSpeed(ts - lastTs, App.g && App.g.inWave && !App.ui.paused && !Modals.isOpen());
+    var held = Modals.isOpen() || Cutscene.active(); // a pop-up or a cutscene: the game waits
+    watchSpeed(ts - lastTs, App.g && App.g.inWave && !App.ui.paused && !held);
     lastTs = ts;
     var g = App.g, ui = App.ui;
     App.time += dt;
     if (ui.dev && g) g.atp = DEV_ATP; // unlimited ATP
 
-    if (g && !ui.paused && !Modals.isOpen()) {
+    if (g && !ui.paused && !held) {
       acc += dt * ui.speed;
       var guard = 0;
       while (acc >= STEP && guard++ < 12) {
@@ -513,19 +677,21 @@
           Draw.banner(T.ui.resistUp + resistNotes.join(', '), '#ffd166');
           resistNotes.length = 0;
         }
-        if (Modals.isOpen()) { acc = 0; break; }
+        if (Modals.isOpen() || Cutscene.active()) { acc = 0; break; }
       }
       if (guard >= 12) acc = 0;
-      if (pendingBriefing && !Modals.isOpen()) {
+      if (pendingBriefing && !Modals.isOpen() && !Cutscene.active()) {
         brief(pendingBriefing);
         pendingBriefing = null;
       }
     }
     if (ui.selected && ui.selected.dead) ui.selected = null;
     if (ui.placing === 'platelet' && !(g && CTD.Injury.anyOpen(g))) App.setPlacing(null); // nothing left to plug
+    if (ui.placing === 'cart' && !(g && ui.tube && g.lab.indexOf(ui.tube) >= 0)) App.setPlacing(null); // its tube is gone
+    if (g && !held && !ui.paused && g.inWave && g.towers.some(function (t) { return t.engaged; })) Sound.play('engage', 0.16);
 
     ctx.setTransform(backing, 0, 0, backing, 0, 0);
-    Draw.render(ctx, g, ui, Modals.isOpen() || ui.paused ? 0 : dt, App.time);
+    Draw.render(ctx, g, ui, Modals.isOpen() || Cutscene.active() || ui.paused ? 0 : dt, App.time);
     if (ui.paused && g && !Modals.isOpen()) {
       ctx.fillStyle = 'rgba(59, 35, 20, 0.35)';
       ctx.fillRect(0, 0, CTD.W, CTD.H);
@@ -538,6 +704,7 @@
       ctx.fillStyle = '#fff';
       ctx.fillText('Paused', CTD.W / 2, CTD.H / 2);
     }
+    if (Cutscene.active()) Cutscene.frame(dt, App.time);
     Hud.update(g, ui, dt);
     requestAnimationFrame(frame);
   }
@@ -588,7 +755,7 @@
 
   function onDown(ev) {
     var g = App.g, ui = App.ui;
-    if (!g || Modals.isOpen()) return;
+    if (!g || Modals.isOpen() || Cutscene.active()) return;
     Sound.unlock();
     if (ev.button === 2) { App.setPlacing(null); App.select(null); return; }
     onMove(ev);
@@ -597,6 +764,18 @@
     if (ui.placing === 'platelet') {
       // like the single-use cells: it stays picked with a mouse, and is put down after one with a finger
       if (plugAt(g, p, touch) && (ui.layout !== 'desk' || touch)) App.setPlacing(null);
+      return;
+    }
+    if (ui.placing === 'cart') {
+      // a CAR-T out of the lab: it costs nothing more
+      var car = CTD.Tumor.placeCar(g, ui.tube, p.x, p.y);
+      if (car) {
+        Sound.play('place');
+        App.setPlacing(null);
+      } else {
+        Sound.play('nope');
+        Draw.floatText(p.x, p.y, 'Cannot place here', '#ff8a6b', 14);
+      }
       return;
     }
     if (ui.placing) {
@@ -632,6 +811,11 @@
   function onKey(ev) {
     var g = App.g;
     if (!g) return;
+    if (Cutscene.active()) {
+      if (ev.key === 'Escape') Cutscene.skip();
+      if (ev.key === ' ') ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Escape') {
       if (App.ui.placing) App.setPlacing(null); else App.select(null);
     } else if (Modals.isOpen()) {

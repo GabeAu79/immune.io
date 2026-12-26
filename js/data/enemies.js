@@ -5,9 +5,10 @@
 // reward  ATP for a kill    leak    Body Health lost if it reaches the end
 //
 // kind: 'virus' (free virus), 'bacteria' (free bacterium), 'parasite' (a worm),
-// 'protist' (Toxoplasma) or 'cell' (infected body cell). NK cells and killer T-cells
-// attack 'cell' and 'bacteria'. Antibiotics only hurt 'bacteria'. Macrophages cannot
-// swallow a 'parasite'.
+// 'protist' (Toxoplasma), 'cell' (infected body cell) or 'tumor' (a tumor cell, or a
+// piece of tumor loose in the vessel). NK cells and killer T-cells attack 'cell' and
+// 'bacteria'. Antibiotics only hurt 'bacteria'. Macrophages cannot swallow a
+// 'parasite'. What can hurt a 'tumor' is decided in sim/tumor.js.
 (function () {
   'use strict';
   var CTD = (globalThis.CTD = globalThis.CTD || {});
@@ -29,10 +30,14 @@
     tb: { name: 'TB', color: '#8a97ad', dark: '#3d485b', bacteria: true, resistGain: 0.4 },
     plague: { name: 'Plague', color: '#565064', dark: '#1f1b29', bacteria: true, noVaccine: true, resistGain: 0.12 },
     worm: { name: 'Worm', color: '#f5e6c4', dark: '#9c7440', parasite: true, noVaccine: true },
+    // a tumor's clones, in the order they appear (see sim/tumor.js)
+    tumor: { name: 'Tumor antigen A', color: '#d267a0', dark: '#7a2f5a', tumor: true, noVaccine: true },
+    tumorB: { name: 'Tumor antigen B', color: '#4fb7a6', dark: '#1f6b5f', tumor: true, noVaccine: true },
+    tumorC: { name: 'Tumor antigen C', color: '#d9a62e', dark: '#7d5a0c', tumor: true, noVaccine: true },
     // not in ANTIGEN_ORDER: nothing learns it, and it is not listed anywhere
     toxo: { name: 'Toxoplasma', color: '#f2a65a', dark: '#8a4b12' }
   };
-  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv', 'staph', 'ecoli', 'strep', 'tb', 'plague', 'worm'];
+  CTD.ANTIGEN_ORDER = ['common', 'cloaked', 'stealth', 'hiv', 'staph', 'ecoli', 'strep', 'tb', 'plague', 'worm', 'tumor', 'tumorB', 'tumorC'];
   CTD.BACTERIA_ORDER = ['staph', 'ecoli', 'strep', 'tb', 'plague'];
 
   var E = (CTD.ENEMIES = {
@@ -116,6 +121,22 @@
       name: 'Parasitic worm', kind: 'parasite', boss: true, antigen: 'worm',
       hp: 1300, shield: 0, speed: 18, radius: 25, reward: 80, leak: 40, detect: 1,
       armor: 0.1, length: 320
+    },
+
+    // ---- cancer (see sim/tumor.js, and the tumor... entries of CTD.RULES)
+    // A tumor cell: it stays where it grew (`fixed`), and it is not on the list of
+    // enemies in the vessel. Its health is multiplied by the wave's, as it was when the
+    // tumor began. No innate cell recognises it.
+    tumorCell: {
+      name: 'Tumor cell', kind: 'tumor', antigen: 'tumor', fixed: true,
+      hp: 200, shield: 0, speed: 0, radius: 12, reward: 6, leak: 0, detect: 0
+    },
+    // A piece of tumor that has broken off (metastasis). It travels down the vessel
+    // like any invader. It shrinks as it is worn down, and what it costs at the end
+    // (RULES.metDamage at most) shrinks with it.
+    chunk: {
+      name: 'Tumor piece (metastasis)', kind: 'tumor', antigen: 'tumor', chunk: true,
+      hp: 520, shield: 0, speed: 20, radius: 21, reward: 30, leak: 40, detect: 0
     },
 
     // Toxoplasma: a one-celled parasite that looks suspiciously like a cat. It runs

@@ -46,6 +46,10 @@
     killerT: {
       name: 'Killer T-Cell', short: 'Locks on, one huge shot',
       desc: 'Needs an active helper T-cell in range. Checks the MHC of each infected cell. If it shows an antigen this cell has learned, it locks on, takes aim, and fires one massive shot that kills cleanly. Also shoots bacteria it has been trained on, at half strength. Cannot hit free viruses.'
+    },
+    cart: {
+      name: 'CAR-T Cell', short: 'Hunts tumors',
+      desc: 'A killer T-cell rebuilt in the lab with an engineered receptor (a <b>chimeric antigen receptor</b>, CAR) that grips tumor cells directly: no training, no helper T-cell, no MHC needed. When a tumor cell is in range it <b>walks to the tumor through the tissue and attacks it</b>, cell after cell. It <b>cannot cross the vessel</b>: a piece of tumor in the blood, or a tumor on the far side, it shoots from where it stands (a tumor for far less than it does up close). Its <b>anti-tumor field</b> (A.T. field) shields nearby immune cells from the tumor and frees macrophages the tumor has turned. Inside the tumor\'s microenvironment its <b>stamina runs down</b>. At zero it is exhausted and stops until you pay to reactivate it.'
     }
   };
 
@@ -91,7 +95,13 @@
       range: { name: 'Wider Patrol', desc: 'More range.' },
       damage: { name: 'Bigger Payload', desc: 'More perforin and granzymes: the shot does more damage.' },
       probe: { name: 'Sharper Receptors', desc: 'Checks each cell\'s MHC faster.' },
-      car: { name: 'CAR-T', desc: 'An engineered receptor for hunting cancer cells. Coming with the cancer update.' }
+      car: { name: 'Make a CAR-T', desc: 'Sends this cell to the lab to be given a tumor-gripping receptor. It <b>leaves the field now</b> and is ready after {n} waves, when it appears in the shop to be placed wherever you like. Its upgrades carry over.' }
+    },
+    cart: {
+      damage: { name: 'Costimulation', desc: 'Extra "go" signals (<b>CD28</b>, <b>4-1BB</b>) in the receptor\'s tail: more damage per second.' },
+      resist: { name: 'PD-1 Decoy', desc: 'A decoy for <b>PD-1</b>, the "off" switch tumors press: resists suppression, slower to exhaust.' },
+      field: { name: 'IL-12 Release', desc: 'An "armoured" CAR-T releases the alarm signal <b>IL-12</b>: a wider anti-tumor field.' },
+      speed: { name: 'Heparanase', desc: 'An enzyme that digests the dense mesh round a tumor: it gets through tissue faster.' }
     }
   };
 
@@ -119,9 +129,21 @@
       name: 'Platelets',
       desc: 'Only while a cut is open. Click a stretch of the cut to <b>plug it</b> and shut its way into the vessel. A plug is washed away after 25 seconds. <b>Plug every stretch at the same time</b> and the clot holds: the cut is sealed.'
     },
+    chemo: {
+      name: 'Chemotherapy',
+      desc: 'On offer once a tumor has spread. Chemotherapy poisons cells that divide fast. It <b>destroys the pieces that have spread</b>, which stops the damage they do every wave, and <b>shrinks the tumor back to stage 2</b>. It is hard on the body too: it costs <b>25 Body Health</b>.'
+    },
+    cart: {
+      name: 'CAR-T Cell',
+      desc: 'Out of the lab and ready: placing it costs nothing more. It walks to tumor cells in its range and attacks them, but it <b>cannot cross the vessel</b>: from the far side it can only shoot, which is much weaker. It also shoots pieces of tumor in the blood.'
+    },
+    tube: {
+      name: 'CAR-T lab',
+      desc: 'Killer T-cells asleep in growth medium while they are given their new receptor. Click the tube to open or close the lab. A finished CAR-T appears in the shop under <b>Adaptive cells</b>.'
+    },
     // why there is no vaccine button for these antigens
     noVaccineLabel: 'No vaccine:',
-    noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far', worm: 'none exists for people yet' },
+    noVaccine: { hiv: 'it mutates too fast', staph: 'trials have failed so far', worm: 'none exists for people yet', tumor: 'every tumor has its own antigens' },
     vaccineName: { tb: 'TB (BCG vaccine)' }
   };
 
@@ -148,7 +170,22 @@
     eosFlurry: 'Flash step!',
     eosGranules: 'Granules on the vessel: ',
     eosNoHeal: 'Not healing yet: needs Tissue Repair.',
-    plasmaBoost: 'Kept busy by an eosinophil: firing faster.'
+    plasmaBoost: 'Kept busy by an eosinophil: firing faster.',
+    tam: 'Turned by the tumor: it is biting your own cells. Destroy the tumor, bring a CAR-T\'s field over it, or sell it.',
+    engulfed: 'Swallowed up by the tumor: shut down.',
+    tumorSup: 'In the tumor\'s microenvironment: slower, weaker, and slow to pass on antigen.',
+    shielded: 'Inside an anti-tumor field: safe from the tumor.',
+    tamHurt: 'Being bitten by a turned macrophage.',
+    carIdle: 'Standing by. It sets off when a tumor cell is within its range, during a wave.',
+    carHunt: 'Tumor cell in range: on its way.',
+    carEngage: 'Engaging the tumor!',
+    carGun: 'A piece of tumor in the vessel: firing.',
+    carSnipe: 'The tumor is across the vessel and it cannot cross: shooting from here, which is much weaker.',
+    carBlocked: 'The tumor is across the vessel, and it cannot cross.',
+    carHome: 'Nothing in sight: walking back to its post.',
+    carExhausted: 'Exhausted: it has gone silent.',
+    carStamina: 'Stamina',
+    carField: 'Anti-tumor field: '
   };
 
   T.ui = {
@@ -231,7 +268,73 @@
     marked: 'MARKED!',
     strikeArm: 'Making anti-parasite granules!',
     strikeHit: 'SLASH!',
-    wormDead: 'The worm is destroyed!'
+    wormDead: 'The worm is destroyed!',
+    // cancer
+    cancer: 'A cell of the vessel wall has turned cancerous.',
+    cancerNew: 'A new tumor: its antigens are new, and must be learned again.',
+    tumorStage: ['', 'STAGE 2: the tumor is building a microenvironment. Cells near it are suppressed.', 'STAGE 3: the tumor is swallowing up the cells around it.', 'STAGE 4: METASTASIS! Pieces are breaking off into the vessel.'],
+    tumorStageFloat: 'Stage {n}',
+    tumorShrunk: 'The tumor has shrunk back to stage {n}.',
+    tumorFound: 'Tumor antigen found!',
+    tumorFoundBanner: 'A presenter has picked up {a}. Get it to a helper T-cell!',
+    tumorFoundCarnage: 'Antigen from the wreckage!',
+    noMhc: 'No MHC!',
+    tamRecruit: 'Turned!',
+    tamFirst: 'The tumor has turned a macrophage against your own cells.',
+    tamFree: 'Freed!',
+    engulfed: 'Swallowed up!',
+    chunk: 'Broke off!',
+    chunkDead: 'Piece of tumor destroyed!',
+    metLand: 'METASTASIS! -',
+    metLandBanner: 'A piece of tumor has settled elsewhere: -{n} Body Health every wave until chemotherapy.',
+    metDot: 'The spread tumor: -{n} Body Health',
+    chemo: 'Chemotherapy! The spread is stopped. -{n} Body Health.',
+    chemoNo: 'no tumor',
+    chemoWeak: 'too weak',
+    chemoLocked: 'Stage 4',
+    tumorCured: 'The tumor is destroyed!',
+    carStart: 'Off to the lab!',
+    carStartBanner: 'A killer T-cell is being rebuilt as a CAR-T. Ready in {n} waves.',
+    carReady: 'A CAR-T is ready. Pick it in the shop (Adaptive cells), then click the tissue.',
+    carPlaced: 'CAR-T, launch!',
+    carSpot: 'Pattern blue: tumor!',
+    carExhausted: 'It has gone silent...',
+    carExhaustedBanner: 'A CAR-T is exhausted. Select it to reactivate it.',
+    carRestart: 'Reactivated!',
+    carRestartBtn: 'Reactivate',
+    carMake: 'Make',
+    carLabFull: 'Lab full',
+    carLocked: 'Wave ',
+    lostTam: ' destroyed by a turned macrophage!',
+    tubeWaves: '{n} waves',
+    tubeWave: '1 wave',
+    tubeReady: 'Ready!',
+    hintCar: 'Click the tissue to place the CAR-T. It walks to tumor cells inside the circle, but <b>cannot cross the vessel</b>: from the far side it can only shoot. Right-click or Esc to cancel.',
+    hintCarTouch: 'Tap the tissue to place the CAR-T. It walks to tumor cells inside the circle, but <b>cannot cross the vessel</b>: from the far side it can only shoot. Tap its shop button again to cancel.',
+    carAcross: 'Wrong side: it can only shoot from here',
+    carShop: 'CAR-T',
+    carShopNone: 'none ready',
+    carShopInfo: 'CAR-T cells out of the lab, ready to place: <b>{n}</b>.',
+    labTitle: 'CAR-T lab',
+    labEmpty: 'Empty. Choose <b>Make a CAR-T</b> on a killer T-cell.',
+    labReady: 'Ready: place it from the shop',
+    labOpen: 'Open the CAR-T lab',
+    labClose: 'Close the CAR-T lab',
+    clinicInWave: 'in wave', // (can only be used while a wave is running)
+    clinicAfter: 'after wave', // (...or only between waves)
+    clinicMore: 'More',
+    clinicBack: 'Back',
+    tumorCut: 'Cut out!',
+    tumorCutBanner: 'The cut took out {n} tumor cells, as surgery would.',
+    tumorCutOne: 'The cut took out a tumor cell, as surgery would.',
+    tumorCutAll: 'The cut took out the whole tumor, as surgery would.',
+    tamBite: 'Chomp!',
+    tumorInfo: 'Tumor: stage {s}, {n} cells.',
+    tumorClones: 'Antigens found: ',
+    tumorNone: 'none yet',
+    tumorAntigens: 'Tumor antigens',
+    metsInfo: 'Spread: {n} (-{d} Body Health every wave).',
+    oncology: 'Oncology'
   };
 
   // ------------------------------------------------------------ briefing cards
@@ -409,9 +512,66 @@
     ],
     24: [
       {
-        title: 'Final wave',
+        title: 'Everything at once',
         art: ['enemy', 'plague'],
-        body: 'Everything at once: viruses, bacteria, the plague, and two worms. Keep your helper T-cells alive, save a mast cell for each worm, and use antibiotics when it counts. Good luck!'
+        body: 'Viruses, bacteria, the plague, and two worms. Keep your helper T-cells alive, save a mast cell for each worm, and use antibiotics when it counts.'
+      }
+    ],
+    30: [
+      {
+        title: 'Final wave',
+        art: ['enemy', 'worm'],
+        body: 'Everything at once, one last time. If the tumor is still there, do not turn your back on it. Good luck!'
+      }
+    ],
+    // Shown after the cutscene, the first time a wall cell turns cancerous...
+    cancer: [
+      {
+        title: 'Cancer',
+        art: ['tumor', 1],
+        body: 'Not an invader this time. One of <b>your own cells</b> has collected mutations in the genes that tell it when to divide, and now it will not stop. It grows <b>while a wave is running</b>, and in stages: the bigger it gets, the harder it is to remove.'
+      },
+      {
+        title: 'Hard to see',
+        art: ['tower', 'dc'],
+        body: 'A tumor cell is almost all "self", so <b>no innate cell attacks it</b>, and nothing samples it the way a virus is sampled. Each time it <b>divides</b>, every <b>dendritic cell or macrophage with it in range</b> has a <b>small chance</b> of picking up its antigen. More presenters, more chances. Once one has it, the usual chain trains <b>killer T-cells</b>, which can destroy it.'
+      },
+      {
+        title: 'CAR-T',
+        art: ['tower', 'cart'],
+        body: 'A new option on every <b>killer T-cell</b>: <b>Make a CAR-T</b>. The cell leaves the field, spends 3 waves asleep in a test tube in the <b>lab</b> (top right of the tissue), and comes back with an engineered receptor that grips tumor cells directly. Place it <b>on the tumor\'s side of the vessel</b> and it walks in and attacks. It needs no training, so it works even if the tumor is never found. It is expensive, as the real therapy is.'
+      }
+    ],
+    // ...and the first time a tumor reaches each later stage.
+    tumor2: [
+      {
+        title: 'Stage 2: the microenvironment',
+        art: ['tumor', 2],
+        body: 'The tumor now shapes the tissue around it. Immune cells inside the purple haze are <b>slower and weaker</b>. It also <b>turns macrophages</b>: a turned macrophage stops eating invaders and <b>bites your own cells</b> until the tumor is gone, a CAR-T\'s field reaches it, or you sell it.'
+      },
+      {
+        title: 'Many clones',
+        art: ['tumor', 3],
+        body: 'Its cells are no longer all alike. New <b>clones</b> show a different antigen, which has to be found and learned separately. Some cells <b>throw away their MHC</b>, so killer T-cells cannot read them. That is exactly what <b>NK cells</b> look for: they attack cells with no MHC, and cells your B cells have <b>tagged with antibodies</b>. NK cells can hold a tumor back. They cannot reach its root.'
+      }
+    ],
+    tumor3: [
+      {
+        title: 'Stage 3: swallowed up',
+        art: ['tumor', 3],
+        body: 'The tumor is growing over your cells. Any immune cell it has <b>swallowed up is shut down</b> completely, and the haze around it is stronger and wider. A <b>CAR-T\'s anti-tumor field</b> protects the cells inside it and switches them back on.'
+      }
+    ],
+    tumor4: [
+      {
+        title: 'Stage 4: metastasis',
+        art: ['enemy', 'chunk'],
+        body: '<b>Pieces of the tumor are breaking off</b> into the vessel, three at a time. Each one that reaches the end costs up to <b>40 Body Health</b>. Wear it down on the way and it costs less. <b>NK cells</b> are the body\'s main defence against tumor cells loose in the blood; trained killer T-cells and B cells, and CAR-Ts, can attack a piece too. Every piece that gets through <b>settles</b> and costs 10 Body Health at the start of every wave.'
+      },
+      {
+        title: 'Chemotherapy',
+        art: ['chemo'],
+        body: 'Now in the <b>Clinic</b>. It destroys every piece that has spread and <b>shrinks the tumor back to stage 2</b>, but it poisons healthy dividing cells too: it costs <b>25 Body Health</b>. It buys time. It does not remove the tumor.'
       }
     ]
   };
@@ -564,6 +724,36 @@
       versus: 'Even a small worm is thousands of times longer than an immune cell: at this game\'s scale it would not fit on the screen. The immune system rarely kills a worm outright; many survive for years by calming the immune response around them. Most also live in the gut or other tissues, not the bloodstream.'
     },
     {
+      group: 'Defenders', title: 'CAR-T Cell', art: ['tower', 'cart'],
+      game: 'Made from a killer T-cell: choose Make a CAR-T on it (500 ATP), wait 3 waves while it sleeps in the lab\'s test tube, then pick it in the shop and place it. Its upgrades start where the killer T-cell\'s were. When a tumor cell is within its range it walks there through the tissue and attacks it, whatever its antigen and with or without MHC. It cannot cross the vessel: a piece of tumor in the blood it shoots from where it stands, and a tumor on the far side it shoots too, for about a third of the damage it does up close. Its anti-tumor field (A.T. field) shields the cells around it from the tumor\'s microenvironment and frees turned macrophages. Cells it kills spill antigen, so presenters nearby, and further away than usual, are far more likely to find the tumor. Inside the microenvironment its stamina runs down, and at zero it stops until it is reactivated (300 ATP). Its four upgrades are real ways of building a better CAR-T: <b>costimulation</b> (damage), a <b>PD-1 decoy</b> (resistance and stamina), <b>IL-12 release</b> (a wider field) and <b>heparanase</b> (speed).',
+      real: 'CAR-T therapy is real. T-cells are taken from a patient\'s blood, given a gene for a <b>chimeric antigen receptor</b> (an antibody-like grip on the outside joined to a T-cell\'s "go" signal on the inside), grown for a few weeks, and put back. The receptor binds a molecule on the surface of the cancer cell directly, so it needs no MHC and no antigen presentation. It has cured leukaemias and lymphomas that nothing else could, and it is among the most expensive treatments in medicine, because every dose is made for one patient. Solid tumors are much harder, and researchers are working on each problem. <b>Killing power:</b> adding the costimulatory signals CD28 or 4-1BB to the receptor\'s tail made CAR-T cells kill harder and survive longer; every approved CAR-T has one. <b>Exhaustion:</b> tumors switch T-cells off through PD-1, so some CAR-T cells carry a decoy PD-1 that cannot pass the signal on, have PD-1 removed, or make extra c-Jun, a protein that resists exhaustion. <b>Getting in:</b> solid tumors are wrapped in a dense mesh, so some CAR-T cells are given heparanase, an enzyme that digests it, or receptors that follow the tumor\'s chemical trail. <b>The microenvironment:</b> "armoured" CAR-T cells release IL-12, which wakes up nearby immune cells and turns suppressive macrophages back into tumor-killers. The killing they do can also expose new tumor antigens to the rest of the immune system (epitope spreading).',
+      versus: 'The robot parts are only a costume: a CAR-T is a living T-cell with one added gene, and it kills the way any killer T-cell does, with perforin and granzymes. There are no chainsaws and no rail gun. The game\'s CAR-T cannot cross the vessel; real ones are infused into the blood and have to squeeze out through the vessel wall to reach a solid tumor, which is one of the reasons solid tumors are hard to treat. There is no visible field: it stands for the signals an armoured CAR-T releases. Most of the upgrades are still being tested in trials, not standard treatment. Real CAR-T cells can also cause dangerous side effects (a cytokine storm) that the game leaves out, a tumor can escape by losing the one molecule the receptor grips, and an exhausted cell cannot simply be paid to start again.'
+    },
+    {
+      group: 'Invaders', title: 'Tumor', art: ['tumor', 3],
+      game: 'A wall cell that divides without stopping, but only while a wave is running. <b>Stage 1:</b> one clone; no innate cell touches it. <b>Stage 2:</b> a microenvironment that slows nearby immune cells; it turns macrophages against your cells; new clones and cells without MHC appear. <b>Stage 3:</b> immune cells it grows over are shut down. <b>Stage 4:</b> pieces break off into the vessel. Presenters in range have a small chance of picking up its antigen each time a cell divides or dies. Trained killer T-cells kill cells that still show MHC; NK cells prune cells without MHC or tagged by antibodies, but never the root; a CAR-T kills anything. <b>Immunity is learned tumor by tumor:</b> each clone has its own antigen, and a new tumor has new ones, so nothing learned from an earlier tumor works on it. If an <b>injury</b> opens across the tumor, the cells in the way of the cut are destroyed.',
+      real: 'A tumor is a mass of cells descended from one cell that escaped the controls on division. It is not a foreign organism. Because its cells keep mutating, a tumor becomes a mixture of different clones (heterogeneity), which is why one treatment rarely kills all of it. The mutations are also different in every tumor, so the antigens that mark one person\'s tumor (neoantigens) are almost never the same as another\'s: this is why there is no general cancer vaccine, and why experimental ones are made patient by patient. Tumors recruit normal cells to help them, including macrophages that damp down the immune response, and they can release cells into blood or lymph that start new tumors elsewhere (metastasis). Most cancer deaths are caused by metastasis, not by the first tumor. The oldest treatment, and still the most common cure for a solid tumor that has not spread, is <b>surgery</b>: cutting it out, with a margin of healthy tissue around it.',
+      versus: 'Real tumors take months to years to grow, not minutes. Staging in medicine (stage I to IV) measures size and spread in a similar spirit, but stage IV simply means it has spread to distant organs. Real tumor-associated macrophages mostly work by releasing calming signals and by blocking T-cells, not by biting immune cells. A surgeon removes a tumor on purpose and tries to leave no cell behind; the game\'s cut is an accident, and whatever it misses grows back. Tumors of the blood vessel wall itself are rare: the game uses a wall cell because that is the body cell on the screen.'
+    },
+    {
+      group: 'Big ideas', title: 'How cancer starts', art: ['uv'],
+      game: 'In the cutscene, ultraviolet light from the sun damages the DNA of one cell. A string of mutations later it is a tumor cell.',
+      real: 'UV-B light makes two neighbouring bases (usually thymines) on the same DNA strand bond to each other: a <b>thymine dimer</b>, which kinks the strand. Repair enzymes cut most of them out. One that is missed can be copied wrongly when the cell divides, and that is a mutation. Cancer needs <b>several</b> mutations in one cell line, in genes that control division: growth genes stuck "on" (oncogenes, such as RAS) and brakes that no longer work (tumor suppressors, such as p53). That is why cancer becomes more common with age, and why sunscreen and shade lower the risk of skin cancer. Other causes include tobacco smoke, some viruses (HPV, hepatitis B: the vaccines against those two prevent the cancers they cause), inherited mutations, and plain copying errors.',
+      versus: 'UV light is stopped in the outer layers of the skin, so it causes cancers of skin cells, not of blood vessel walls deep in the body. One burst of sunlight also does not cause cancer on the spot: the mutations pile up over years. The cutscene squeezes that into seconds. It also shows the textbook T-T dimer being miscopied; in real skin cancers most UV mutations are a C changed to a T, at dimers that include a cytosine.'
+    },
+    {
+      group: 'Big ideas', title: 'Cancer and the immune system', art: ['tumor', 2],
+      game: 'The tumor is hard to detect, harder to kill as it grows, and suppresses the cells sent against it. NK cells and antibodies can hold it back; killer T-cells or a CAR-T are needed to remove it.',
+      real: 'The immune system destroys many abnormal cells before they are ever noticed (immune surveillance). <b>Killer T-cells</b> recognise mutated proteins shown on MHC. <b>NK cells</b> kill cells that have got rid of their MHC to hide from T-cells ("missing self"), and cells coated with antibodies. Tumors that survive are the ones that found a way round all this: few recognisable antigens, lost MHC, "off" signals such as PD-L1, and a microenvironment full of suppressive cells. Immunotherapy drugs called checkpoint inhibitors work by blocking those "off" signals.',
+      versus: 'In the game no innate cell attacks a stage 1 tumor. In real life NK cells and macrophages do attack early tumor cells, and that is probably how most are stopped. The rule that NK cells can never reach the "root" is the game\'s shorthand for a real problem: a few resistant cells are enough for a tumor to grow back.'
+    },
+    {
+      group: 'Big ideas', title: 'Chemotherapy', art: ['chemo'],
+      game: 'Available once a tumor has spread. It destroys every piece that has spread, shrinks the tumor back to stage 2, and costs 25 Body Health.',
+      real: 'Most chemotherapy drugs kill cells that are dividing, for example by damaging DNA or jamming the machinery that pulls chromosomes apart. Cancer cells divide often, so they are hit hardest. So are the body\'s own fast-dividing cells: hair follicles, the lining of the gut, and the bone marrow that makes immune cells. That is where the side effects come from, and why chemotherapy is given in cycles with rests in between.',
+      versus: 'Real chemotherapy lowers the number of immune cells for a while, which the game shows only as lost Body Health. It can cure some cancers outright, and for others it is combined with surgery, radiation or immunotherapy. It does not reset a tumor to a neat earlier stage.'
+    },
+    {
       group: 'Big ideas', title: 'Bacteria vs. viruses', art: ['enemy', 'ecoli'],
       game: 'Viruses are small and weak but make infected cells, which need NK cells and killer T-cells. Bacteria are big and tough and never make infected cells. Macrophages, neutrophil nets, antibodies and antibiotics work on them, and because a bacterium is a cell, so do NK cells and trained killer T-cells. Nothing that kills cells can touch a free virus.',
       real: 'A bacterium is a complete living cell with its own machinery: it feeds, grows and divides by itself. A virus is a package of genetic material that can only copy itself inside a host cell. That is why the tools differ. Killer T-cells and NK cells work by destroying infected host cells, which matters most for viruses. Phagocytes that swallow whole microbes matter most for bacteria. Antibodies help against both.',
@@ -628,7 +818,8 @@
       'A <b>vaccine</b> trains the body in advance. <b>Serum</b> is borrowed, short-lived protection.',
       '<b>Bacteria</b> are living cells: in real life phagocytes, nets and antibodies stop them, not killer T-cells.',
       '<b>Antibiotics</b> kill bacteria, never viruses, and every dose selects for <b>resistance</b>.',
-      'A <b>worm</b> is too big to swallow: <b>mast cells</b> raise the alarm and <b>eosinophils</b> attack it with granules.'
+      'A <b>worm</b> is too big to swallow: <b>mast cells</b> raise the alarm and <b>eosinophils</b> attack it with granules.',
+      '<b>Cancer</b> is your own cells dividing out of control. It is hard to detect, it suppresses the cells sent against it, and it is deadliest once it spreads.'
     ]
   };
 })();
